@@ -87,11 +87,15 @@ fn list(v: Value) -> Vec<Value> {
 const PROXY: &str = "$p=Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'; \
     @{enabled=($p.ProxyEnable -eq 1); server=[string]$p.ProxyServer; auto_config=[string]$p.AutoConfigURL} | ConvertTo-Json -Compress";
 
+/// Adapters that Windows does not use for internet traffic itself are left out,
+/// such as one that only serves a virtual switch. They have no DNS setting.
+///
 /// Fixed DNS servers live in the registry. The normal command also lists the
 /// automatic ones, which would make undo wrong.
 const ADAPTERS: &str =
     "$r='HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\'; \
-    $a=@(Get-NetAdapter -Physical | ForEach-Object { \
+    $ip=@(Get-DnsClientServerAddress -AddressFamily IPv4).InterfaceIndex; \
+    $a=@(Get-NetAdapter -Physical | Where-Object {$ip -contains $_.ifIndex} | ForEach-Object { \
       $n=(Get-ItemProperty ($r+$_.InterfaceGuid) -ErrorAction SilentlyContinue).NameServer; \
       @{name=$_.Name; kind=[string]$_.MediaType; connected=($_.Status -eq 'Up'); \
         dns=@([string]$n -split '[, ]' | Where-Object {$_})} }); \
