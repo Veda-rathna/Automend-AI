@@ -228,7 +228,10 @@ impl Gate {
         change.state = match outcome {
             Ok(()) => ChangeState::Applied,
             // Not confirmed restored: keep the backup usable from the history.
-            Err(GateError::DidNotStick { restored: false }) => ChangeState::Started,
+            // After a timeout the change may still land. Undo stays possible for both.
+            Err(GateError::DidNotStick { restored: false } | GateError::Pc(PcError::TimedOut)) => {
+                ChangeState::Started
+            }
             Err(_) => ChangeState::Failed,
         };
         // The change already happened (or was rolled back). A failed save here

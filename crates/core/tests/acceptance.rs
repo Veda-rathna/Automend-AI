@@ -593,3 +593,22 @@ fn stop_button_and_broken_ai_end_calmly() {
         })
     );
 }
+
+#[test]
+fn an_interrupted_case_can_go_on() {
+    use automend_core::{case::*, engine::Engine, sim::*, store::Store};
+    let dir = tempfile::tempdir().unwrap();
+    let e = Engine::new(
+        std::sync::Arc::new(SimPc::new(Fault::None)),
+        std::sync::Arc::new(Store::open(dir.path()).unwrap()),
+        |_| {},
+    );
+    let mut c = Case::new("No sound");
+    c.waiting = Waiting::Nothing;
+    e.interrupted(&mut c);
+    assert_eq!(c.waiting, Waiting::Answer);
+    // A card that waits for an answer is left alone.
+    c.waiting = Waiting::Approval;
+    e.interrupted(&mut c);
+    assert_eq!(c.waiting, Waiting::Approval);
+}

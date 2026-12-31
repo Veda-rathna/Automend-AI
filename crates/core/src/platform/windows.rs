@@ -26,22 +26,42 @@ pub struct WindowsPc;
 const QUICK: Duration = Duration::from_secs(30);
 
 fn system32(exe: &str) -> String {
-    // Full paths, so a planted program with the same name is never run.
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-    format!("{root}\\System32\\{exe}")
+    // Full paths, so a planted program with the same name is never run. Windows
+    // itself is asked for the folder: the SystemRoot variable can be changed
+    // without administrator rights, and this also runs with them.
+    let mut b = [0u16; 260];
+    // SAFETY: the buffer's length is passed along with it.
+    let n = unsafe { windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut b)) };
+    let dir = match n as usize {
+        n if n > 0 && n < b.len() => String::from_utf16_lossy(&b[..n]),
+        _ => "C:\\Windows\\System32".into(),
+    };
+    format!("{dir}\\{exe}")
 }
 
 fn hidden(exe: &str) -> Command {
     let mut c = Command::new(system32(exe));
     c.creation_flags(CREATE_NO_WINDOW.0);
+    // These can make .NET programs such as PowerShell load a foreign library.
+    for (k, _) in std::env::vars_os() {
+        let name = k.to_string_lossy().to_ascii_uppercase();
+        if ["COR_", "CORECLR_", "COMPLUS_"]
+            .iter()
+            .any(|p| name.starts_with(p))
+        {
+            c.env_remove(&k);
+        }
+    }
     c
 }
 
+/// Runs one fixed script. Only Windows' own modules are used, never ones from
+/// the user's folders, which another program could have placed there.
 fn ps(script: &str, vars: &[(&str, &str)], stop: &Stop) -> PcResult<String> {
     let mut c = hidden("WindowsPowerShell\\v1.0\\powershell.exe");
     c.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
     c.arg(format!(
-        "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; {script}"
+        "$env:PSModulePath=\"$PSHOME\\Modules\"; $ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; {script}"
     ));
     c.envs(vars.iter().copied());
     run(c, stop, QUICK)

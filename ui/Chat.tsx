@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Case, type CaseEvent, type Info, type Stage, type Theory, type Verdict } from "./api";
 
 const STAGES: [Stage[], string][] = [
@@ -15,6 +15,10 @@ const VERDICTS: Record<Verdict, string> = {
   workshop: "Service center",
   danger: "Danger",
   unsure: "Not sure yet",
+};
+const STRONG = {
+  set: "This changes a system setting. I save the current one first. Say no if someone else manages this computer.",
+  other: "This affects a part of the system that other apps use. Say no if someone else manages this computer.",
 };
 const EXAMPLES = ["My internet is not working", "There is no sound", "My PC is very slow"];
 
@@ -35,7 +39,13 @@ export function Chat({ c, practice, info, start, guard }: Props) {
   const busy = c?.waiting === "nothing";
   const count = c?.events.length;
 
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [count, busy]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+    // A tall card should be read from its top, not from its Yes button.
+    const log = end.current?.parentElement;
+    const tag = log?.querySelector(".tagged");
+    if (log && tag && tag.getBoundingClientRect().top < log.getBoundingClientRect().top) tag.scrollIntoView({ block: "start" });
+  }, [count, busy]);
   useEffect(() => {
     if (!busy) setStopping(false);
   }, [busy]);
@@ -164,35 +174,39 @@ function Item({ e, c, guard, asking }: { e: CaseEvent; c: Case; guard: Props["gu
     case "verdict":
       return <p className={`verdict ${e.verdict}`}><b>{VERDICTS[e.verdict]}</b>{e.text}</p>;
     case "sound_test":
-      return (
-        <div className="card">
+      return c.waiting === "sound_test" && c.events.at(-1) === e ? (
+        <Tagged turn="Your turn: may I play a sound?">
           <p>{e.text}</p>
-          {c.waiting === "sound_test" && c.events.at(-1) === e && (
-            <div className="buttons">
-              <button className="primary" onClick={() => guard(api.soundTest(c.id, true))}>Play the test tone</button>
-              <button onClick={() => guard(api.soundTest(c.id, false))}>Skip it</button>
-            </div>
-          )}
-        </div>
+          <div className="buttons">
+            <button className="primary" onClick={() => guard(api.soundTest(c.id, true))}>Play the test tone</button>
+            <button onClick={() => guard(api.soundTest(c.id, false))}>Skip it</button>
+          </div>
+        </Tagged>
+      ) : (
+        <p className="say">{e.text}</p>
       );
     case "proposal":
       return <Proposal e={e} c={c} guard={guard} />;
     case "applied":
       return (
-        <div className="card">
-          <h3>Done: {e.title}</h3>
-          <BeforeAfter before={e.measured?.before.length ? e.measured.before : [e.before]} after={e.measured?.after.length ? e.measured.after : [e.after]} />
+        <>
+          <div className="card">
+            <h3>Done: {e.title}</h3>
+            <BeforeAfter before={e.measured?.before.length ? e.measured.before : [e.before]} after={e.measured?.after.length ? e.measured.after : [e.after]} />
+          </div>
           {asking && <Confirm c={c} guard={guard} change />}
-        </div>
+        </>
       );
     case "guide":
       return (
-        <div className="card">
-          <h3>{e.text}</h3>
-          <ol className="steps">{e.steps.map((s) => <li key={s}>{s}</li>)}</ol>
-          {e.open && <button onClick={() => guard(api.openPlace(e.open!))}>Open this in Windows settings</button>}
+        <>
+          <div className="card">
+            <h3>{e.text}</h3>
+            <ol className="steps">{e.steps.map((s) => <li key={s}>{s}</li>)}</ol>
+            {e.open && <button onClick={() => guard(api.openPlace(e.open!))}>Open this in Windows settings</button>}
+          </div>
           {asking && <Confirm c={c} guard={guard} repair={repair} />}
-        </div>
+        </>
       );
     case "finished":
       return (
@@ -221,28 +235,46 @@ function TheoryView({ t }: { t: Theory }) {
 function Proposal({ e, c, guard }: { e: Extract<CaseEvent, { kind: "proposal" }>; c: Case; guard: Props["guard"] }) {
   const { card, fingerprint } = e.proposal;
   const open = e.answer === null && c.waiting === "approval";
-  return (
-    <div className={`card proposal ${card.risk}`}>
+  const head = (
+    <>
       <h3>{card.title}?</h3>
       {e.workaround && <p className="tag">Workaround: this helps, but doesn't remove the original cause.</p>}
       <p>{e.why}</p>
-      {open && (
-        <>
-          {card.before !== card.after && <BeforeAfter before={[card.before]} after={[card.after]} />}
-          <dl>
-            <dt>What you may notice</dt><dd>{card.side_effects}</dd>
-            <dt>Undo</dt><dd>{card.undo}</dd>
-            {card.admin_reason && <><dt>Administrator permission</dt><dd>{card.admin_reason} Windows will ask you too.</dd></>}
-          </dl>
-          {card.risk === "strong" && <p className="warn">This changes a system setting. I save the current one first. Say no if someone else manages this computer.</p>}
-          <details open><summary>Exact change</summary><pre>{card.exact}</pre></details>
-          <div className="buttons">
-            <button className="primary" onClick={() => guard(api.approve(c.id, fingerprint))}>Yes, make this change</button>
-            <button onClick={() => guard(api.decline(c.id))}>No</button>
-          </div>
-        </>
-      )}
-      {e.answer !== null && <p className="quiet">{e.answer ? "You said yes." : "You said no. Nothing was changed."}</p>}
+    </>
+  );
+  if (!open) {
+    return (
+      <div className="card">
+        {head}
+        {e.answer !== null && <p className="quiet">{e.answer ? "You said yes." : "You said no. Nothing was changed."}</p>}
+      </div>
+    );
+  }
+  return (
+    <Tagged turn="Your turn: may I change this?">
+      {head}
+      {card.before !== card.after && <BeforeAfter before={[card.before]} after={[card.after]} />}
+      <dl>
+        <dt>What you may notice</dt><dd>{card.side_effects}</dd>
+        <dt>Undo</dt><dd>{card.undo}</dd>
+        {card.admin_reason && <><dt>Administrator permission</dt><dd>{card.admin_reason} Windows will ask you too.</dd></>}
+      </dl>
+      {card.risk === "strong" && <p className="warn">{STRONG[e.proposal.action.type === "set" ? "set" : "other"]}</p>}
+      <details open><summary>Exact change</summary><pre>{card.exact}</pre></details>
+      <div className="buttons">
+        <button className="primary" onClick={() => guard(api.approve(c.id, fingerprint))}>Yes, make this change</button>
+        <button onClick={() => guard(api.decline(c.id))}>No, change nothing</button>
+      </div>
+    </Tagged>
+  );
+}
+
+/** The yellow job tag. Used only while the app waits for the person. */
+function Tagged({ turn, children }: { turn: string; children: ReactNode }) {
+  return (
+    <div className="tagged">
+      <div className="turn">{turn}</div>
+      <div className="body">{children}</div>
     </div>
   );
 }
@@ -258,13 +290,13 @@ function BeforeAfter({ before, after }: { before: string[]; after: string[] }) {
 
 function Confirm({ c, guard, change, repair }: { c: Case; guard: Props["guard"]; change?: boolean; repair?: boolean }) {
   return (
-    <>
-      <p className="ask">{repair ? "Come back after the repair and tell me how it went. This conversation stays saved." : "Please try it now. Does it work for you?"}</p>
+    <Tagged turn={repair ? "Your turn, after the repair" : "Your turn: does it work now?"}>
+      <p>{repair ? "Come back and tell me how it went. This conversation stays saved." : "Please try it, then tell me."}</p>
       <div className="buttons">
         <button className="primary" onClick={() => guard(api.confirm(c.id, "works"))}>{repair ? "Repaired, it works now" : "Yes, it works"}</button>
         <button onClick={() => guard(api.confirm(c.id, "not_fixed"))}>{repair ? "That was not the cause" : change ? "No, put it back and keep looking" : "No, keep looking"}</button>
         <button onClick={() => guard(api.confirm(c.id, "new_problem"))}>Better, but something else is wrong</button>
       </div>
-    </>
+    </Tagged>
   );
 }

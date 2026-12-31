@@ -10,7 +10,9 @@ use automend_core::sim::{Fault, SimPc};
 use automend_core::store::Store;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -26,6 +28,7 @@ struct Session {
     engine: Arc<Engine>,
     work: Arc<Mutex<Work>>,
     stop: Stop,
+    busy: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -41,6 +44,16 @@ struct App {
     settings: Mutex<Settings>,
     /// Keys that the system's password store refused to keep. Gone on exit.
     session_keys: Mutex<HashMap<String, String>>,
+}
+
+const BUSY: &str = "I'm still working on the last step.";
+
+/// Marks a session as free again, whatever happened.
+struct Free<'a>(&'a AtomicBool);
+impl Drop for Free<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -95,11 +108,12 @@ impl App {
         if let Some(s) = lock(&self.sessions).get(id) {
             return Ok(s.clone());
         }
-        let case = self
+        let mut case = self
             .real
             .store
             .case(id)
             .map_err(|_| "This conversation could not be opened.".to_string())?;
+        self.real.interrupted(&mut case);
         let s = Session {
             engine: self.real.clone(),
             work: Arc::new(Mutex::new(Work {
@@ -107,6 +121,7 @@ impl App {
                 brain: self.brain(),
             })),
             stop: Stop::default(),
+            busy: Arc::default(),
         };
         lock(&self.sessions).insert(id.into(), s.clone());
         Ok(s)
@@ -115,11 +130,19 @@ impl App {
     /// Runs one user action in the background. Refuses while the case is busy.
     fn act(&self, id: &str, f: impl FnOnce(&Session, &mut Work) + Send + 'static) -> Res<()> {
         let s = self.session(id)?;
-        if s.work.try_lock().is_err() {
-            return Err("I'm still working on the last step.".into());
+        // Claimed here, not in the thread, so a double click can't queue a
+        // second answer that would land on a later question.
+        if s.busy.swap(true, Ordering::SeqCst) {
+            return Err(BUSY.into());
         }
         s.stop.clear();
-        std::thread::spawn(move || f(&s, &mut lock(&s.work)));
+        std::thread::spawn(move || {
+            let _free = Free(&s.busy);
+            let ended = catch_unwind(AssertUnwindSafe(|| f(&s, &mut lock(&s.work))));
+            if ended.is_err() {
+                s.engine.interrupted(&mut lock(&s.work).case);
+            }
+        });
         Ok(())
     }
 }
@@ -152,6 +175,7 @@ fn start_case(app: AppHandle, state: State<App>, text: String, practice: bool) -
             brain,
         })),
         stop: Stop::default(),
+        busy: Arc::default(),
     };
     lock(&state.sessions).insert(id.clone(), s);
     state.act(&id, |s, w| {
@@ -211,10 +235,14 @@ fn stop(state: State<App>, id: String) {
 #[tauri::command(async)]
 fn undo(state: State<App>, case_id: String, change_id: String) -> Res<()> {
     match state.session(&case_id) {
-        Ok(s) => match s.work.try_lock() {
-            Ok(mut w) => s.engine.undo(Some(&mut w.case), &change_id),
-            Err(_) => Err("I'm still working on the last step.".into()),
-        },
+        Ok(s) => {
+            if s.busy.swap(true, Ordering::SeqCst) {
+                return Err(BUSY.into());
+            }
+            let _free = Free(&s.busy);
+            let mut w = lock(&s.work);
+            s.engine.undo(Some(&mut w.case), &change_id)
+        }
         // The conversation is gone, but its change can still be undone.
         Err(_) => state.real.undo(None, &change_id),
     }
@@ -222,7 +250,12 @@ fn undo(state: State<App>, case_id: String, change_id: String) -> Res<()> {
 
 #[tauri::command]
 fn cases(state: State<App>) -> Vec<Case> {
-    state.real.store.cases()
+    let mut all = state.real.store.cases();
+    let open = lock(&state.sessions);
+    for c in all.iter_mut().filter(|c| !open.contains_key(&c.id)) {
+        state.real.interrupted(c);
+    }
+    all
 }
 
 #[tauri::command]

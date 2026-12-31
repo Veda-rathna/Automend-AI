@@ -4,6 +4,8 @@ import { Changes } from "./Changes";
 import { Chat } from "./Chat";
 import { Settings } from "./Settings";
 
+const yourTurn = (c: Case) => ["approval", "sound_test", "confirmation"].includes(c.waiting);
+
 type View = "chat" | "changes" | "settings";
 
 export function App() {
@@ -55,15 +57,15 @@ export function App() {
   return (
     <div className="app">
       <nav className="side" aria-label="Main">
-        <div className="brand"><span className="mark" aria-hidden>+</span>AutoMend</div>
+        <div className="brand"><svg className="mark" viewBox="0 0 32 32" aria-hidden><path d="M11 2h10l7 8v18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10z" fill="#f6c945" /><circle cx="16" cy="8.5" r="2.6" fill="#0f3648" /><path d="m10 20 4.5 4.5L22.500 16" fill="none" stroke="#0f3648" strokeWidth="3.200" /></svg>AutoMend</div>
         <button className="primary" onClick={() => go("chat")}>New problem</button>
         <div className="history">
           {cases.length > 0 && <h2>Earlier problems</h2>}
           {cases.map((c) => (
             <button key={c.id} className="row" aria-current={view === "chat" && c.id === open} onClick={() => go("chat", c.id)}>
-              <span className={`dot ${c.outcome ?? "open"}`} aria-hidden />
+              <span className={`dot ${yourTurn(c) ? "yours" : (c.outcome ?? "open")}`} aria-hidden />
               <span className="name">{c.title}</span>
-              {practice.has(c.id) && <small>practice</small>}
+              {yourTurn(c) ? <small>your turn</small> : practice.has(c.id) && <small>practice</small>}
             </button>
           ))}
         </div>

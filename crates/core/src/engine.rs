@@ -157,6 +157,17 @@ impl Engine {
         });
     }
 
+    /// Frees a case whose work ended without an answer, because the app was
+    /// closed or crashed. Without this it would look busy forever.
+    pub fn interrupted(&self, case: &mut Case) {
+        if case.waiting == Waiting::Nothing {
+            case.waiting = Waiting::Answer;
+            self.show(case, Event::Say {
+                text: "I was interrupted here. Say \"continue\" and I'll look again. If a change was being made, you'll find it under Changes and undo.".into(),
+            });
+        }
+    }
+
     fn stopped(&self, case: &mut Case) {
         case.waiting = Waiting::Answer;
         self.show(
@@ -479,19 +490,26 @@ impl Engine {
                     Event::Guide { .. } => Some(None),
                     _ => None,
                 });
+                let mut undone = "There was no setting to put back.".to_string();
                 if let Some(Some(id)) = last {
                     match self.gate.undo(&id) {
-                        Ok(c) => case.events.push(Event::Undone {
-                            title: c.card.title,
-                        }),
+                        Ok(c) => {
+                            undone = "Its change was undone.".into();
+                            case.events.push(Event::Undone {
+                                title: c.card.title,
+                            })
+                        }
                         Err(crate::gate::GateError::NothingToUndo) => {}
-                        Err(e) => case.events.push(Event::Problem {
-                            text: e.to_string(),
-                        }),
+                        Err(e) => {
+                            undone = format!("Its change could not be undone: {e}");
+                            case.events.push(Event::Problem {
+                                text: e.to_string(),
+                            })
+                        }
                     }
                 }
                 self.wrong(case, "The fix for it did not solve the problem.");
-                brain.user("[The user says the problem is not fixed. That theory was wrong and its change was undone. Test other explanations with fresh checks.]");
+                brain.user(&format!("[The user says the problem is not fixed. That theory was wrong. {undone} Test other explanations with fresh checks.]"));
                 self.show(case, Event::Say {
                     text: "That wasn't it, so my explanation was wrong. I'll take fresh measurements and look for another cause.".into(),
                 });

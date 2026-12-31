@@ -28,8 +28,8 @@ export function Changes({ guard }: { guard: (work: Promise<unknown>) => Promise<
             <li key={c.id}>
               <div>
                 <b>{c.card.title}</b>
-                <p>{c.action.type === "set" ? `${c.card.before} → ${c.card.after}` : "No setting was changed"}</p>
-                <small>{new Date(c.time).toLocaleString()} · {STATE[c.state]}</small>
+                <p>{c.action.type === "set" ? `From "${c.card.before}" to "${c.card.after}"` : "No setting was changed"}</p>
+                <small>{STATE[c.state]}, {new Date(c.time).toLocaleString()}</small>
               </div>
               {can && <button disabled={busy === c.id} onClick={() => undo(c)}>Undo</button>}
             </li>

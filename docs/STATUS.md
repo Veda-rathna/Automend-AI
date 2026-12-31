@@ -23,7 +23,7 @@ Update this file at the end of every session. Last update: 31 December 2026.
 
 ## Next
 
-1. Fix anything that CI or the security and design reviews find
+1. Fix anything that CI finds
 2. "Sign in with ChatGPT". It needs a real account to test.
 3. Let the owner try the Windows installer from the CI run, starting with the practice PC
 4. Stage 2 in [PLAN.md](PLAN.md)
@@ -33,4 +33,6 @@ Update this file at the end of every session. Last update: 31 December 2026.
 - Claude Code 2.1.358 can be locked down: `--tools "" --strict-mcp-config --setting-sources ""` leaves it with no tools. This was checked without an account.
 - Antigravity's lockdown was not tested.
 - `cargo audit` reports `zbus` and `zvariant`. They are in `Cargo.lock` but not in the app: `cargo tree --target all -i zbus` prints nothing.
+- Security review (31 December 2026), based on Trail of Bits' `rust-review` checklist and read by one reviewer, not its full multi-agent run. Fixed: the administrator helper trusted folders and variables that any program can change; the installer put the app where any program could replace it; a double click could answer the next question; an interrupted case looked busy forever.
+- Trail of Bits' `supply-chain-risk-auditor` covers only the npm packages. It found no critical issue, but could not reach its advisory source. `npm audit` found 0 known problems.
 - Installers are not signed, so Windows and macOS show a warning.

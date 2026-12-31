@@ -29,7 +29,7 @@ export type CaseEvent =
   | { kind: "checked"; label: string; ok: boolean }
   | { kind: "theory"; theory: string }
   | { kind: "verdict"; verdict: Verdict; text: string }
-  | { kind: "proposal"; proposal: { id: string; card: Card; fingerprint: string }; why: string; workaround: boolean; answer: boolean | null }
+  | { kind: "proposal"; proposal: { id: string; action: { type: string }; card: Card; fingerprint: string }; why: string; workaround: boolean; answer: boolean | null }
   | { kind: "applied"; change_id: string; title: string; before: string; after: string; measured: { label: string; before: string[]; after: string[] } | null }
   | { kind: "guide"; text: string; steps: string[]; open: string | null }
   | { kind: "undone"; title: string }
