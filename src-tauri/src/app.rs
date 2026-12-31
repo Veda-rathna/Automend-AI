@@ -1,6 +1,7 @@
 //! Connects the window to the repair engine.
 
-use automend_core::ai::{AiBrain, Connection};
+use crate::chatgpt::ChatGpt;
+use automend_core::ai::{AiBrain, Connection, Provider};
 use automend_core::case::{Case, Place};
 use automend_core::engine::{Brain, Engine, Reply};
 use automend_core::gate::Change;
@@ -43,6 +44,7 @@ pub(crate) struct App {
     pub(crate) root: PathBuf,
     /// One parts reading at a time.
     pub(crate) parts: Mutex<()>,
+    pub(crate) chatgpt: ChatGpt,
     real: Arc<Engine>,
     sessions: Mutex<HashMap<String, Session>>,
     settings: Mutex<Settings>,
@@ -100,11 +102,47 @@ impl App {
 
     fn brain(&self) -> Box<dyn Brain> {
         match lock(&self.settings).connection.clone() {
+            Some(c) if c.provider == Provider::ChatGpt => match self.chatgpt.session() {
+                Some(s) => Box::new(AiBrain::with_chatgpt(c, s)),
+                None => Box::<Playbook>::default(),
+            },
             Some(c) => {
                 let key = self.key(&c);
                 Box::new(AiBrain::new(c, key))
             }
             None => Box::<Playbook>::default(),
+        }
+    }
+
+    fn choose(&self, connection: Option<Connection>) -> Res<()> {
+        let s = Settings { connection };
+        let text = serde_json::to_vec_pretty(&s).map_err(|e| e.to_string())?;
+        std::fs::write(self.root.join("settings.json"), text).map_err(|e| e.to_string())?;
+        *lock(&self.settings) = s;
+        self.refresh_brains();
+        Ok(())
+    }
+
+    /// After signing out, the app goes on without AI.
+    pub(crate) fn chatgpt_gone(&self) -> Res<()> {
+        let used = lock(&self.settings)
+            .connection
+            .as_ref()
+            .is_some_and(|c| c.provider == Provider::ChatGpt);
+        if used {
+            self.choose(None)?;
+        }
+        Ok(())
+    }
+
+    /// Open conversations pick up the new AI. Busy ones keep the old one.
+    pub(crate) fn refresh_brains(&self) {
+        for s in lock(&self.sessions).values() {
+            if Arc::ptr_eq(&s.engine, &self.real) {
+                if let Ok(mut w) = s.work.try_lock() {
+                    w.brain = self.brain();
+                }
+            }
         }
     }
 
@@ -311,6 +349,9 @@ fn info(state: State<App>) -> Info {
 
 #[tauri::command(async)]
 fn list_models(state: State<App>, connection: Connection, key: String) -> Res<Vec<String>> {
+    if connection.provider == Provider::ChatGpt {
+        return state.chatgpt.models();
+    }
     let key = if key.is_empty() {
         state.key(&connection)
     } else {
@@ -340,18 +381,7 @@ fn save_settings(state: State<App>, connection: Option<Connection>, key: String)
             }
         }
     }
-    let s = Settings { connection };
-    let text = serde_json::to_vec_pretty(&s).map_err(|e| e.to_string())?;
-    std::fs::write(state.root.join("settings.json"), text).map_err(|e| e.to_string())?;
-    *lock(&state.settings) = s;
-    // Open conversations pick up the new AI. Busy ones finish first.
-    for s in lock(&state.sessions).values() {
-        if Arc::ptr_eq(&s.engine, &state.real) {
-            if let Ok(mut w) = s.work.try_lock() {
-                w.brain = state.brain();
-            }
-        }
-    }
+    state.choose(connection)?;
     Ok(kept)
 }
 
@@ -400,6 +430,7 @@ pub fn run() {
                 .and_then(|b| serde_json::from_slice(&b).ok())
                 .unwrap_or_default();
             app.manage(App {
+                chatgpt: ChatGpt::open(root.clone()),
                 root,
                 parts: Mutex::default(),
                 real,
@@ -428,6 +459,10 @@ pub fn run() {
             open_place,
             open_page,
             open_map,
+            crate::chatgpt::chatgpt_status,
+            crate::chatgpt::chatgpt_sign_in,
+            crate::chatgpt::chatgpt_cancel,
+            crate::chatgpt::chatgpt_sign_out,
             crate::parts::parts_status,
             crate::parts::parts_start,
             crate::parts::parts_cancel,

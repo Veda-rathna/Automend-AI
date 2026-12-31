@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 export type Waiting = "nothing" | "answer" | "sound_test" | "approval" | "confirmation" | "closed";
 export type Stage = "understand" | "investigate" | "test" | "explain" | "approve" | "verify" | "finished";
 export type Verdict = "software" | "simple_hardware" | "workshop" | "danger" | "unsure";
-export type Provider = "ollama" | "lm_studio" | "open_ai" | "anthropic" | "gemini" | "custom";
+export type Provider = "chat_gpt" | "ollama" | "lm_studio" | "open_ai" | "anthropic" | "gemini" | "custom";
 export type Reply = "works" | "not_fixed" | "new_problem";
 
 export interface Card {
@@ -137,6 +137,10 @@ export const api = {
   listModels: (connection: Connection, key: string) => invoke<string[]>("list_models", { connection, key }),
   saveSettings: (connection: Connection | null, key: string) => invoke<boolean>("save_settings", { connection, key }),
   forgetKey: (connection: Connection) => invoke<void>("forget_key", { connection }),
+  chatgptStatus: () => invoke<{ email: string | null; earlier: string | null }>("chatgpt_status"),
+  chatgptSignIn: (other: boolean) => invoke<boolean>("chatgpt_sign_in", { other }),
+  chatgptCancel: () => invoke<void>("chatgpt_cancel"),
+  chatgptSignOut: () => invoke<boolean>("chatgpt_sign_out"),
   openPlace: (place: string) => invoke<void>("open_place", { place }),
   openPage: (url: string) => invoke<void>("open_page", { url }),
   openMap: (words: string, city: string) => invoke<void>("open_map", { words, city }),

@@ -16,6 +16,8 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
+    /// The user's own ChatGPT plan, through "Sign in with ChatGPT".
+    ChatGpt,
     Ollama,
     LmStudio,
     OpenAi,
@@ -36,7 +38,7 @@ impl Provider {
             Provider::OpenAi => "https://api.openai.com/v1",
             Provider::Anthropic => "https://api.anthropic.com/v1",
             Provider::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
-            Provider::Custom => "",
+            Provider::ChatGpt | Provider::Custom => "",
         }
     }
 }
@@ -112,7 +114,7 @@ impl Connection {
     }
 }
 
-fn agent(limit: Duration) -> ureq::Agent {
+pub(crate) fn agent(limit: Duration) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::NativeTls)
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -381,6 +383,10 @@ impl AiBrain {
         Self::with_sender(conn, Redactor::for_this_pc(), move |b| c.post(&key, b))
     }
 
+    pub fn with_chatgpt(conn: Connection, s: std::sync::Arc<crate::chatgpt::Session>) -> Self {
+        Self::with_sender(conn, Redactor::for_this_pc(), move |b| s.respond(b))
+    }
+
     pub fn with_sender(
         conn: Connection,
         redact: Redactor,
@@ -401,6 +407,10 @@ impl AiBrain {
 
     fn anthropic(&self) -> bool {
         self.conn.provider == Provider::Anthropic
+    }
+
+    fn chatgpt(&self) -> bool {
+        self.conn.provider == Provider::ChatGpt
     }
 
     /// Moves tool results and user messages into the history.
@@ -431,6 +441,14 @@ impl AiBrain {
                 self.messages
                     .push(json!({"role": "user", "content": content}));
             }
+        } else if self.chatgpt() {
+            for (id, t) in results {
+                self.messages
+                    .push(json!({"type": "function_call_output", "call_id": id, "output": t}));
+            }
+            if let Some(t) = note {
+                self.messages.push(json!({"role": "user", "content": t}));
+            }
         } else {
             for (id, t) in results {
                 self.messages
@@ -452,6 +470,15 @@ impl AiBrain {
                 "model": self.conn.model, "max_tokens": 16000, "system": SYSTEM,
                 "cache_control": {"type": "ephemeral"},
                 "tools": tools, "messages": self.messages,
+            })
+        } else if self.chatgpt() {
+            let tools: Vec<_> = tools()
+                .into_iter()
+                .map(|(n, d, s)| json!({"type": "function", "name": n, "description": d, "parameters": s, "strict": false}))
+                .collect();
+            json!({
+                "model": self.conn.model, "instructions": SYSTEM, "input": self.messages,
+                "tools": tools, "store": false, "stream": true,
             })
         } else {
             let tools: Vec<_> = tools()
@@ -490,6 +517,36 @@ impl AiBrain {
             }
             self.messages
                 .push(json!({"role": "assistant", "content": blocks}));
+            Ok(text)
+        } else if self.chatgpt() {
+            let mut text = String::new();
+            for i in r["output"].as_array().into_iter().flatten() {
+                match i["type"].as_str() {
+                    Some("message") => {
+                        let mut said = String::new();
+                        for c in i["content"].as_array().into_iter().flatten() {
+                            if c["type"] == "refusal" {
+                                return Err(NO.into());
+                            }
+                            said.push_str(c["text"].as_str().unwrap_or(""));
+                        }
+                        self.messages
+                            .push(json!({"role": "assistant", "content": said}));
+                        text.push_str(&said);
+                    }
+                    Some("function_call") => {
+                        let raw = i["arguments"].as_str().unwrap_or("");
+                        self.calls.push_back(Call {
+                            id: i["call_id"].as_str().unwrap_or("").into(),
+                            name: i["name"].as_str().unwrap_or("").into(),
+                            args: serde_json::from_str(raw).unwrap_or(Value::Null),
+                        });
+                        self.messages.push(json!({"type": "function_call", "call_id": i["call_id"], "name": i["name"], "arguments": raw}));
+                    }
+                    // Private reasoning can't be sent back when nothing is stored.
+                    _ => {}
+                }
+            }
             Ok(text)
         } else {
             let c = &r["choices"][0];

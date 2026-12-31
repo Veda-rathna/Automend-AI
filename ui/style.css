@@ -76,7 +76,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .chip[aria-pressed=true], .chip.still { color: var(--accent-text); border: 1px solid var(--accent); }
 .chip.still { padding: .15rem .65rem; font-size: .8rem; white-space: nowrap; }
 .model { margin-left: auto; border: 0; font-size: .85rem; color: var(--quiet); padding: .3rem .6rem; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.send { display: grid; place-items: center; width: 2.1rem; height: 2.1rem; padding: 0; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-ink); }
+.send { display: grid; margin-left: auto; place-items: center; width: 2.1rem; height: 2.1rem; padding: 0; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-ink); }
 .send:hover:not(:disabled) { background: var(--accent); filter: brightness(1.12); }
 .send:disabled { background: var(--raise); color: var(--quiet); opacity: 1; }
 .send.stop { background: var(--ink); color: var(--bg); }
