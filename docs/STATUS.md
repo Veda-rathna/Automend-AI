@@ -2,7 +2,7 @@
 
 Update this file at the end of every session. Last update: 31 December 2026.
 
-**Branch:** `claude/project-thread-biorou`, [pull request 5](https://github.com/Veda-rathna/Automend-AI/pull/5) to `main`. The old web app is in the history at commit `f0e070d`.
+**Branch:** start new work from `main`, on a new branch. The desktop app came in with [pull request 5](https://github.com/Veda-rathna/Automend-AI/pull/5). The old web app is in the history at commit `f0e070d`.
 
 **Stage:** stages 1 to 4 are built, and the fixes of stage 5. A public release, signing and updates are open.
 

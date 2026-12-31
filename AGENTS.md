@@ -73,8 +73,8 @@ To see the app work without touching the computer, tick "Use a practice PC" on t
 | `crates/core/src/gate.rs` | Approval, backup, change, check and undo |
 | `crates/core/src/engine.rs` | Moves a case through its stages; a `Brain` only suggests steps |
 | `crates/core/src/case.rs` | The record of one problem |
-| `crates/core/src/playbooks.rs` | Built-in steps for internet, sound and slow PC; works without AI |
-| `crates/core/src/ai.rs` | AI connections (Claude format, and OpenAI-compatible format) |
+| `crates/core/src/playbooks.rs` | Built-in steps for common problems; works without AI |
+| `crates/core/src/ai.rs` | AI connections (Claude format, and OpenAI-compatible format, ChatGPT plan) |
 | `crates/core/src/redact.rs` | Removes personal details before anything is sent |
 | `crates/core/src/chatgpt.rs` | "Sign in with ChatGPT": sign-in, renewal, requests |
 | `crates/core/src/service.rs` | Service pages and dated repair prices |
