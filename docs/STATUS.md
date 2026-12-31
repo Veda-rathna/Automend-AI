@@ -33,6 +33,7 @@ Update this file at the end of every session. Last update: 31 December 2026.
 
 ## Next
 
+0. Easier AI connections, an AI switcher in the chat box, and a full UX pass. Planned for Google Antigravity on the branch `ui-experience`. Not started. The full task is in [UI_PROMPT.md](UI_PROMPT.md)
 1. Let the owner try the Windows installer, starting with the practice PC, and fix what they find
 2. ChatGPT sign-in still needs a try with a paid account
 3. Rest of stage 5 in [PLAN.md](PLAN.md): signed installers and updates. Signing costs money, so ask the owner
