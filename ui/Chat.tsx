@@ -268,7 +268,8 @@ function Service({ card, guard }: { card: ServiceCard; guard: Guard }) {
         <li>{card.brand && card.brand_page
           ? <>Look at the official {card.brand} service page{card.model && ` for your ${card.model}`}. <button className="link" onClick={() => guard(api.openPage(card.brand_page!))}>Open it</button></>
           : "Look for the service page of your PC's brand."}</li>
-        <li>Or see what is near you:</li>
+        <li>Before you hand it over, make a record under <b>Parts check</b>. Later it can show if a part was swapped.</li>
+        <li>See what is near you:</li>
       </ol>
       <form className="near" onSubmit={(e) => { e.preventDefault(); localStorage.setItem("city", city.trim()); void guard(api.openMap(card.map_words, city)); }}>
         <input aria-label="Your city or area" placeholder="Your city or area" value={city} onChange={(e) => setCity(e.target.value)} />

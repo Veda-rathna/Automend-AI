@@ -24,6 +24,18 @@ export interface Theory {
   evidence_against: string[];
   state: "possible" | "likely" | "confirmed" | "wrong";
 }
+export interface PartsReport {
+  time: number;
+  pc: string;
+  other_pc: boolean;
+  lines: { kind_name: string; before: string; now: string; answer: "same" | "changed" | "cant_tell" | "not_found" | "added"; note: string }[];
+}
+export interface PartsSaved {
+  key: string;
+  restarted: boolean;
+  strong: string[];
+  weak: string[];
+}
 export interface ServiceCard {
   part: string;
   part_name: string;
@@ -95,5 +107,13 @@ export const api = {
   openPlace: (place: string) => invoke<void>("open_place", { place }),
   openPage: (url: string) => invoke<void>("open_page", { url }),
   openMap: (words: string, city: string) => invoke<void>("open_map", { words, city }),
+  partsStatus: () => invoke<{ pending: boolean | null; saved: number | null }>("parts_status"),
+  partsStart: () => invoke<void>("parts_start"),
+  partsCancel: () => invoke<void>("parts_cancel"),
+  partsFinish: () => invoke<PartsSaved>("parts_finish"),
+  partsExport: () => invoke<boolean>("parts_export"),
+  partsCompare: (file: string | null, key: string) => invoke<PartsReport>("parts_compare", { file, key }),
+  partsExample: () => invoke<PartsReport>("parts_example"),
+  printPage: () => invoke<void>("print_page"),
   onCase: (f: (c: Case) => void) => listen<Case>("case", (e) => f(e.payload)),
 };

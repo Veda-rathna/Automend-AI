@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod parts;
 
 fn main() {
     // The elevated helper is this same program with one typed action. It must

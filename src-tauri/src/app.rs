@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-type Res<T> = Result<T, String>;
+pub(crate) type Res<T> = Result<T, String>;
 
 struct Work {
     case: Case,
@@ -39,8 +39,10 @@ struct Settings {
     connection: Option<Connection>,
 }
 
-struct App {
-    root: PathBuf,
+pub(crate) struct App {
+    pub(crate) root: PathBuf,
+    /// One parts reading at a time.
+    pub(crate) parts: Mutex<()>,
     real: Arc<Engine>,
     sessions: Mutex<HashMap<String, Session>>,
     settings: Mutex<Settings>,
@@ -58,7 +60,7 @@ impl Drop for Free<'_> {
     }
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -386,6 +388,7 @@ fn open_map(words: String, city: String) -> Res<()> {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let root = app.path().app_local_data_dir()?;
             // Practice runs are thrown away on every start.
@@ -398,6 +401,7 @@ pub fn run() {
                 .unwrap_or_default();
             app.manage(App {
                 root,
+                parts: Mutex::default(),
                 real,
                 sessions: Mutex::default(),
                 settings: Mutex::new(settings),
@@ -423,7 +427,15 @@ pub fn run() {
             forget_key,
             open_place,
             open_page,
-            open_map
+            open_map,
+            crate::parts::parts_status,
+            crate::parts::parts_start,
+            crate::parts::parts_cancel,
+            crate::parts::parts_finish,
+            crate::parts::parts_export,
+            crate::parts::parts_compare,
+            crate::parts::parts_example,
+            crate::parts::print_page
         ])
         .run(tauri::generate_context!())
         .expect("AutoMend could not start");

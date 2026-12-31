@@ -26,10 +26,13 @@ AutoMend is a free desktop app for people who don't want to learn about computer
 - **Repairs step by step.** It checks, explains, asks, fixes, and checks again until you say it works.
 - **Tells software from hardware.** You learn whether you can fix it at home or need a service center.
 - **Helps you get a fair repair.** You see the brand's official service page, shops near you, and a price range in rupees with its sources and dates.
+- **Notices swapped parts.** Make a locked record before a repair. Afterwards you see which parts are the same, different, or can't be told. It never guesses.
 - **Works offline.** Built-in steps cover common problems without any AI.
 
 <div align="center">
 <img src="docs/images/service.png" width="820" alt="A worn battery: the card shows a price range in rupees, a warranty reminder, the official service page and a map search.">
+<br><br>
+<img src="docs/images/parts.png" width="820" alt="An example parts check: the storage drive is different, memory and motherboard are the same, and for the battery it can't tell.">
 </div>
 
 ### What works on which system
@@ -41,9 +44,10 @@ AutoMend is a free desktop app for people who don't want to learn about computer
 | Sound, battery, heat, crashes, storage, printers, Bluetooth | ✅ | Guidance only |
 | Automatic fixes with undo | ✅ | Planned |
 | Service centers and repair prices (India) | ✅ | ✅ |
+| Parts check | ✅ | ✅ fewer parts |
 | Practice PC | ✅ | ✅ |
 
-Next: a parts check that notices swapped parts after a repair, and an upgrade checker with a budget. See [the plan](docs/PLAN.md) and [the current status](docs/STATUS.md).
+Next: an upgrade checker with a budget, sign-in with a ChatGPT plan, and automatic fixes on macOS and Linux. See [the plan](docs/PLAN.md) and [the current status](docs/STATUS.md).
 
 ## How it keeps you safe
 

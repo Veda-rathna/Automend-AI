@@ -31,7 +31,7 @@ button.primary:hover:not(:disabled) { background: var(--soft); border-color: var
 button.icon { display: grid; place-items: center; border: 0; padding: .4rem; color: var(--soft); border-radius: 7px; }
 button.fit { width: fit-content; }
 :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
-input:not([type=radio]), select { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: .5rem .75rem; }
+input:not([type=radio], [type=checkbox]), select { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: .5rem .75rem; }
 input:focus-visible { outline-offset: 0; }
 ::placeholder { color: var(--quiet); opacity: 1; }
 * { scrollbar-width: thin; scrollbar-color: var(--raise) transparent; }
@@ -169,3 +169,18 @@ button.link { border: 0; padding: 0; color: var(--accent-text); }
 button.link:hover { background: none; text-decoration: underline; }
 @media (max-width: 760px) { .app { grid-template-columns: 220px 1fr; } }
 @media (prefers-reduced-motion: reduce) { .busy span { animation: none; } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 1.1rem 1.25rem; display: grid; gap: .8rem; justify-items: start; }
+.card > p, .card > ul, .card > ol { width: 100%; }
+.card ul, .card ol { padding-left: 1.3rem; display: grid; gap: .3rem; color: var(--soft); }
+.key { font: 600 1.15rem/1.7 "Cascadia Code", Consolas, "SF Mono", Menlo, monospace; letter-spacing: .04em; background: var(--code); border-radius: 10px; padding: .6rem 1rem; user-select: all; width: 100%; text-align: center; }
+.line-up { display: flex; flex-wrap: wrap; gap: .5rem; }
+.tag { font-size: .82rem; font-weight: 550; border-radius: 99px; padding: .15rem .7rem; white-space: nowrap; background: var(--raise); color: var(--soft); }
+.tag.same { color: var(--accent-text); }
+.tag.changed { background: var(--bad-bg); color: var(--bad); }
+.tag.not_found { color: var(--warn); }
+.list small { display: block; }
+.page .problem { width: 100%; color: var(--bad); }
+@media print { .side, .rail, .toast, .page button, .no-print { display: none !important; } .app { display: block; height: auto; } :root { --bg: #fff; --ink: #000; --soft: #222; --panel: #fff; --code: #fff; } }
+svg.in { width: 1rem; height: 1rem; vertical-align: -.15rem; margin-right: .25rem; }
+.check { display: flex; align-items: center; gap: .6rem; cursor: pointer; }
+input[type=checkbox] { width: 1.05rem; height: 1.05rem; accent-color: var(--accent-text); flex: none; }

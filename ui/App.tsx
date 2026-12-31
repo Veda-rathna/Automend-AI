@@ -1,11 +1,12 @@
-import { ArrowLeftRight, Cpu, PanelLeft, Plus, Search, Settings as Gear, Trash2, X } from "lucide-react";
+import { ArrowLeftRight, Cpu, PanelLeft, Plus, ScanSearch, Search, Settings as Gear, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type Case, type Info } from "./api";
 import { Changes } from "./Changes";
 import { Chat } from "./Chat";
+import { Parts } from "./Parts";
 import { Settings } from "./Settings";
 
-type View = "chat" | "changes" | "settings";
+type View = "chat" | "parts" | "changes" | "settings";
 
 const yourTurn = (c: Case) => ["approval", "sound_test", "confirmation"].includes(c.waiting);
 
@@ -102,6 +103,7 @@ export function App() {
           </div>
           <button className="row" title="Ctrl+N" onClick={() => go("chat")}><Plus />New problem</button>
           <button className="row" title="Ctrl+K" onClick={() => setFind(find === null ? "" : null)}><Search />Search</button>
+          <button className="row" aria-current={view === "parts"} onClick={() => go("parts")}><ScanSearch />Parts check</button>
           <button className="row" aria-current={view === "changes"} onClick={() => go("changes")}><ArrowLeftRight />Changes and undo</button>
           {find !== null && (
             <input className="find" autoFocus aria-label="Search earlier problems" placeholder="Search earlier problems" value={find}
@@ -148,6 +150,7 @@ export function App() {
           <Chat key={open ?? "new"} c={current} practice={!!open && practice.has(open)} info={info}
             start={(t, p) => guard(start(t, p))} guard={guard} settings={() => go("settings")} />
         )}
+        {view === "parts" && <Parts guard={guard} />}
         {view === "changes" && <Changes guard={guard} />}
         {view === "settings" && info && <Settings info={info} refresh={() => api.info().then(setInfo)} />}
         {error && (

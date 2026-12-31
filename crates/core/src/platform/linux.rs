@@ -31,6 +31,10 @@ pub fn parts() -> Vec<Part> {
             continue;
         }
         let gb = text(d.join("size")).parse::<u64>().unwrap_or(0) * 512 / 1_000_000_000;
+        let model = text(dev.join("model"));
+        if gb == 0 || model.is_empty() {
+            continue;
+        }
         let how = if place.contains("/nvme") {
             "nvme"
         } else {
@@ -43,7 +47,7 @@ pub fn parts() -> Vec<Part> {
                 .unwrap_or_default(),
             s => s,
         };
-        let name = format!("{} {gb} GB", text(dev.join("model")));
+        let name = format!("{model} {gb} GB");
         out.push(Part::new(Kind::Drive, &name, &serial, how));
     }
     for n in folders("/sys/class/net") {
