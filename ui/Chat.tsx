@@ -60,7 +60,7 @@ export function Chat({ c, practice, info, start, guard, settings }: Props) {
     else start(t, practise);
   }
 
-  const ai = info?.settings.connection;
+  const ai = info?.connections.find((c) => c.id === info.active) ?? null;
   const compose = (
     <form className="compose" onSubmit={(e) => { e.preventDefault(); submit(text); }}>
       <textarea ref={box} aria-label="Your message" rows={1} value={text} autoFocus

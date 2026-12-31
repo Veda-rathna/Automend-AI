@@ -114,10 +114,22 @@ export interface Connection {
   model: string;
   url: string;
 }
-export interface Info {
-  settings: { connection: Connection | null };
+export interface SavedConnection extends Connection {
+  id: string;
   has_key: boolean;
+}
+export interface Info {
+  connections: SavedConnection[];
+  active: string | null;
   data_folder: string;
+}
+export interface SaveResult {
+  id: string;
+  kept: boolean;
+}
+export interface RemoveResult {
+  was_active: boolean;
+  told_openai: boolean;
 }
 
 export const api = {
@@ -134,8 +146,10 @@ export const api = {
   changes: () => invoke<Change[]>("changes"),
   info: () => invoke<Info>("info"),
   listModels: (connection: Connection, key: string) => invoke<string[]>("list_models", { connection, key }),
-  saveSettings: (connection: Connection | null, key: string) => invoke<boolean>("save_settings", { connection, key }),
-  forgetKey: (connection: Connection) => invoke<void>("forget_key", { connection }),
+  saveConnection: (connection: Connection, key: string, activate: boolean) =>
+    invoke<SaveResult>("save_connection", { connection, key, activate }),
+  selectConnection: (id: string | null) => invoke<void>("select_connection", { id }),
+  removeConnection: (id: string) => invoke<RemoveResult>("remove_connection", { id }),
   chatgptStatus: () => invoke<{ email: string | null; earlier: string | null }>("chatgpt_status"),
   chatgptSignIn: (other: boolean) => invoke<boolean>("chatgpt_sign_in", { other }),
   chatgptCancel: () => invoke<void>("chatgpt_cancel"),

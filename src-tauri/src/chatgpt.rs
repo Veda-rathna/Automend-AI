@@ -160,16 +160,22 @@ pub fn chatgpt_cancel(state: State<App>) {
     }
 }
 
+impl ChatGpt {
+    /// Clears the saved session and key locally, then tells OpenAI if possible.
+    pub fn sign_out_account(&self) -> bool {
+        let s = lock(&self.session).take();
+        let _ = std::fs::remove_file(self.root.join("chatgpt.bin"));
+        if let Some(e) = entry() {
+            let _ = e.delete_credential();
+        }
+        s.is_none_or(|s| s.sign_out())
+    }
+}
+
 /// Always signs out here. Returns false when OpenAI could not be told.
 #[tauri::command(async)]
 pub fn chatgpt_sign_out(state: State<App>) -> Res<bool> {
-    let c = &state.chatgpt;
-    let s = lock(&c.session).take();
-    let _ = std::fs::remove_file(c.root.join("chatgpt.bin"));
-    if let Some(e) = entry() {
-        let _ = e.delete_credential();
-    }
-    let told = s.is_none_or(|s| s.sign_out());
+    let told = state.chatgpt.sign_out_account();
     state.chatgpt_gone()?;
     Ok(told)
 }

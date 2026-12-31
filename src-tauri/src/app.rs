@@ -34,10 +34,135 @@ struct Session {
     busy: Arc<AtomicBool>,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+/// Stores AI API keys outside `settings.json`.
+trait KeyStore: Send + Sync {
+    fn get(&self, slot: &str) -> Option<String>;
+    fn set(&self, slot: &str, key: &str) -> bool;
+    fn delete(&self, slot: &str);
+}
+
+struct OsKeyStore;
+
+impl KeyStore for OsKeyStore {
+    fn get(&self, slot: &str) -> Option<String> {
+        keyring::Entry::new("AutoMend", slot)
+            .ok()?
+            .get_password()
+            .ok()
+    }
+
+    fn set(&self, slot: &str, key: &str) -> bool {
+        keyring::Entry::new("AutoMend", slot)
+            .and_then(|e| e.set_password(key))
+            .is_ok()
+    }
+
+    fn delete(&self, slot: &str) {
+        if let Ok(e) = keyring::Entry::new("AutoMend", slot) {
+            let _ = e.delete_credential();
+        }
+    }
+}
+
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Settings {
-    /// `None` = work without AI.
+    #[serde(default)]
+    connections: Vec<Connection>,
+    /// Slot id (`App::slot(&c)`) of the active connection. `None` = No AI.
+    #[serde(default)]
+    active: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawSettings {
+    #[serde(default)]
     connection: Option<Connection>,
+    #[serde(default)]
+    connections: Option<Vec<Connection>>,
+    #[serde(default)]
+    active: Option<String>,
+}
+
+fn normalize_connection(mut c: Connection) -> Connection {
+    c.model = c.model.trim().to_string();
+    c.url = if c.provider == Provider::Custom {
+        c.url.trim().to_string()
+    } else {
+        String::new()
+    };
+    c
+}
+
+/// Reads either the current multi-connection format or the legacy single-connection
+/// format. Damaged files fall back cleanly to "No AI" instead of crashing.
+fn parse_settings(bytes: &[u8]) -> Settings {
+    let Ok(raw) = serde_json::from_slice::<RawSettings>(bytes) else {
+        return Settings::default();
+    };
+    if let Some(list) = raw.connections {
+        let mut connections: Vec<Connection> = Vec::new();
+        for item in list {
+            let c = normalize_connection(item);
+            let slot = App::slot(&c);
+            if let Some(existing) = connections.iter_mut().find(|x| App::slot(x) == slot) {
+                *existing = c;
+            } else {
+                connections.push(c);
+            }
+        }
+        let active = raw
+            .active
+            .filter(|id| connections.iter().any(|c| App::slot(c) == *id));
+        Settings {
+            connections,
+            active,
+        }
+    } else if let Some(c) = raw.connection {
+        let c = normalize_connection(c);
+        let active = Some(App::slot(&c));
+        Settings {
+            connections: vec![c],
+            active,
+        }
+    } else {
+        Settings::default()
+    }
+}
+
+fn write_settings(root: &std::path::Path, settings: &Settings) -> Res<()> {
+    let text = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
+    let path = root.join("settings.json");
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct SavedConnection {
+    id: String,
+    provider: Provider,
+    model: String,
+    url: String,
+    has_key: bool,
+}
+
+#[derive(Serialize)]
+struct Info {
+    connections: Vec<SavedConnection>,
+    active: Option<String>,
+    data_folder: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct SaveResult {
+    id: String,
+    kept: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct RemoveResult {
+    was_active: bool,
+    told_openai: bool,
 }
 
 pub(crate) struct App {
@@ -50,6 +175,7 @@ pub(crate) struct App {
     settings: Mutex<Settings>,
     /// Keys that the system's password store refused to keep. Gone on exit.
     session_keys: Mutex<HashMap<String, String>>,
+    key_store: Arc<dyn KeyStore>,
 }
 
 const BUSY: &str = "I'm still working on the last step.";
@@ -91,17 +217,25 @@ impl App {
         lock(&self.session_keys)
             .get(&slot)
             .cloned()
-            .or_else(|| {
-                keyring::Entry::new("AutoMend", &slot)
-                    .ok()?
-                    .get_password()
-                    .ok()
-            })
+            .or_else(|| self.key_store.get(&slot))
             .unwrap_or_default()
     }
 
+    fn active_connection(settings: &Settings) -> Option<Connection> {
+        let id = settings.active.as_deref()?;
+        settings
+            .connections
+            .iter()
+            .find(|c| Self::slot(c) == id)
+            .cloned()
+    }
+
     fn brain(&self) -> Box<dyn Brain> {
-        match lock(&self.settings).connection.clone() {
+        let active = {
+            let s = lock(&self.settings);
+            Self::active_connection(&s)
+        };
+        match active {
             Some(c) if c.provider == Provider::ChatGpt => match self.chatgpt.session() {
                 Some(s) => Box::new(AiBrain::with_chatgpt(c, s)),
                 None => Box::<Playbook>::default(),
@@ -114,23 +248,131 @@ impl App {
         }
     }
 
-    fn choose(&self, connection: Option<Connection>) -> Res<()> {
-        let s = Settings { connection };
-        let text = serde_json::to_vec_pretty(&s).map_err(|e| e.to_string())?;
-        std::fs::write(self.root.join("settings.json"), text).map_err(|e| e.to_string())?;
+    fn persist_and_apply(&self, s: Settings) -> Res<()> {
+        write_settings(&self.root, &s)?;
         *lock(&self.settings) = s;
         self.refresh_brains();
         Ok(())
     }
 
-    /// After signing out, the app goes on without AI.
+    fn info_inner(&self) -> Info {
+        let settings = lock(&self.settings).clone();
+        let connections = settings
+            .connections
+            .iter()
+            .map(|c| {
+                let has_key = match c.provider {
+                    Provider::ChatGpt => self.chatgpt.session().is_some(),
+                    Provider::Ollama | Provider::LmStudio => false,
+                    _ => !self.key(c).is_empty(),
+                };
+                SavedConnection {
+                    id: Self::slot(c),
+                    provider: c.provider,
+                    model: c.model.clone(),
+                    url: c.url.clone(),
+                    has_key,
+                }
+            })
+            .collect();
+        Info {
+            connections,
+            active: settings.active,
+            data_folder: self.root.display().to_string(),
+        }
+    }
+
+    fn save_connection_inner(
+        &self,
+        connection: Connection,
+        key: String,
+        activate: bool,
+    ) -> Res<SaveResult> {
+        let c = normalize_connection(connection);
+        if c.model.is_empty() {
+            return Err("Please choose a model.".into());
+        }
+        if c.provider == Provider::Custom {
+            c.check_address()?;
+        }
+        if c.provider == Provider::ChatGpt && self.chatgpt.session().is_none() {
+            return Err("Please sign in to ChatGPT first.".into());
+        }
+        let slot = Self::slot(&c);
+        let key = key.trim();
+        let needs_key = matches!(
+            c.provider,
+            Provider::OpenAi | Provider::Anthropic | Provider::Gemini
+        );
+        if needs_key && key.is_empty() && self.key(&c).is_empty() {
+            return Err("Please enter your API key first.".into());
+        }
+        let mut kept = true;
+        if !key.is_empty() && !c.provider.local() && c.provider != Provider::ChatGpt {
+            kept = self.key_store.set(&slot, key);
+            let mut keys = lock(&self.session_keys);
+            if kept {
+                keys.remove(&slot);
+            } else {
+                keys.insert(slot.clone(), key.to_string());
+            }
+        }
+        let mut s = lock(&self.settings).clone();
+        if let Some(existing) = s.connections.iter_mut().find(|x| Self::slot(x) == slot) {
+            *existing = c;
+        } else {
+            s.connections.push(c);
+        }
+        if activate {
+            s.active = Some(slot.clone());
+        }
+        self.persist_and_apply(s)?;
+        Ok(SaveResult { id: slot, kept })
+    }
+
+    fn select_connection_inner(&self, id: Option<String>) -> Res<()> {
+        let mut s = lock(&self.settings).clone();
+        if let Some(ref target) = id {
+            if !s.connections.iter().any(|c| Self::slot(c) == *target) {
+                return Err("That AI connection could not be found.".into());
+            }
+        }
+        s.active = id;
+        self.persist_and_apply(s)
+    }
+
+    fn remove_connection_inner(&self, id: String) -> Res<RemoveResult> {
+        let mut s = lock(&self.settings).clone();
+        let Some(idx) = s.connections.iter().position(|c| Self::slot(c) == id) else {
+            return Err("That AI connection could not be found.".into());
+        };
+        let removed = s.connections.remove(idx);
+        lock(&self.session_keys).remove(&id);
+        self.key_store.delete(&id);
+        let told_openai = if removed.provider == Provider::ChatGpt {
+            self.chatgpt.sign_out_account()
+        } else {
+            true
+        };
+        let was_active = s.active.as_deref() == Some(id.as_str());
+        if was_active {
+            s.active = None;
+        }
+        self.persist_and_apply(s)?;
+        Ok(RemoveResult {
+            was_active,
+            told_openai,
+        })
+    }
+
+    /// After signing out, the app goes on without AI while keeping the entry
+    /// so Settings shows it as signed out.
     pub(crate) fn chatgpt_gone(&self) -> Res<()> {
-        let used = lock(&self.settings)
-            .connection
-            .as_ref()
-            .is_some_and(|c| c.provider == Provider::ChatGpt);
+        let mut s = lock(&self.settings).clone();
+        let used = Self::active_connection(&s).is_some_and(|c| c.provider == Provider::ChatGpt);
         if used {
-            self.choose(None)?;
+            s.active = None;
+            self.persist_and_apply(s)?;
         }
         Ok(())
     }
@@ -324,24 +566,9 @@ fn changes(state: State<App>) -> Vec<Change> {
     state.real.store.changes()
 }
 
-#[derive(Serialize)]
-struct Info {
-    settings: Settings,
-    has_key: bool,
-    data_folder: String,
-}
-
 #[tauri::command(async)]
 fn info(state: State<App>) -> Info {
-    let settings = lock(&state.settings).clone();
-    Info {
-        has_key: settings
-            .connection
-            .as_ref()
-            .is_some_and(|c| !state.key(c).is_empty()),
-        settings,
-        data_folder: state.root.display().to_string(),
-    }
+    state.info_inner()
 }
 
 #[tauri::command(async)]
@@ -349,46 +576,36 @@ fn list_models(state: State<App>, connection: Connection, key: String) -> Res<Ve
     if connection.provider == Provider::ChatGpt {
         return state.chatgpt.models();
     }
+    let key = key.trim();
     let key = if key.is_empty() {
         state.key(&connection)
     } else {
-        key
+        key.to_string()
     };
     connection.models(&key)
 }
 
-/// Saves the AI choice. Returns false when the key is only kept until exit.
+/// Saves or updates an AI connection. `kept` is false when the key is only kept until exit.
 #[tauri::command(async)]
-fn save_settings(state: State<App>, connection: Option<Connection>, key: String) -> Res<bool> {
-    let mut kept = true;
-    if let Some(c) = &connection {
-        if c.model.trim().is_empty() {
-            return Err("Please choose a model.".into());
-        }
-        if !key.is_empty() {
-            let slot = App::slot(c);
-            kept = keyring::Entry::new("AutoMend", &slot)
-                .and_then(|e| e.set_password(&key))
-                .is_ok();
-            let mut keys = lock(&state.session_keys);
-            if kept {
-                keys.remove(&slot);
-            } else {
-                keys.insert(slot, key);
-            }
-        }
-    }
-    state.choose(connection)?;
-    Ok(kept)
+fn save_connection(
+    state: State<App>,
+    connection: Connection,
+    key: String,
+    activate: bool,
+) -> Res<SaveResult> {
+    state.save_connection_inner(connection, key, activate)
 }
 
+/// Chooses which saved connection is in use. `None` switches to "No AI".
 #[tauri::command(async)]
-fn forget_key(state: State<App>, connection: Connection) {
-    let slot = App::slot(&connection);
-    lock(&state.session_keys).remove(&slot);
-    if let Ok(e) = keyring::Entry::new("AutoMend", &slot) {
-        let _ = e.delete_credential();
-    }
+fn select_connection(state: State<App>, id: Option<String>) -> Res<()> {
+    state.select_connection_inner(id)
+}
+
+/// Removes a saved connection and deletes its key (and signs out for ChatGPT).
+#[tauri::command(async)]
+fn remove_connection(state: State<App>, id: String) -> Res<RemoveResult> {
+    state.remove_connection_inner(id)
 }
 
 #[tauri::command]
@@ -421,7 +638,7 @@ pub fn run() {
             let real = engine(h, automend_core::platform::this_pc(), root.clone())?;
             let settings = std::fs::read(root.join("settings.json"))
                 .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
+                .map(|b| parse_settings(&b))
                 .unwrap_or_default();
             app.manage(App {
                 chatgpt: ChatGpt::open(root.clone()),
@@ -431,6 +648,7 @@ pub fn run() {
                 sessions: Mutex::default(),
                 settings: Mutex::new(settings),
                 session_keys: Mutex::default(),
+                key_store: Arc::new(OsKeyStore),
             });
             Ok(())
         })
@@ -448,8 +666,9 @@ pub fn run() {
             changes,
             info,
             list_models,
-            save_settings,
-            forget_key,
+            save_connection,
+            select_connection,
+            remove_connection,
             open_place,
             open_page,
             open_map,
@@ -472,4 +691,202 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("AutoMend could not start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct MemKeyStore {
+        fail_set: bool,
+        keys: Mutex<HashMap<String, String>>,
+    }
+
+    impl MemKeyStore {
+        fn new(fail_set: bool) -> Arc<Self> {
+            Arc::new(Self {
+                fail_set,
+                keys: Mutex::default(),
+            })
+        }
+    }
+
+    impl KeyStore for MemKeyStore {
+        fn get(&self, slot: &str) -> Option<String> {
+            lock(&self.keys).get(slot).cloned()
+        }
+
+        fn set(&self, slot: &str, key: &str) -> bool {
+            if self.fail_set {
+                return false;
+            }
+            lock(&self.keys).insert(slot.to_string(), key.to_string());
+            true
+        }
+
+        fn delete(&self, slot: &str) {
+            lock(&self.keys).remove(slot);
+        }
+    }
+
+    fn test_app(dir: &std::path::Path, key_store: Arc<dyn KeyStore>) -> App {
+        let store = Arc::new(Store::open(dir.to_path_buf()).unwrap());
+        let real = Arc::new(Engine::new(
+            Arc::new(SimPc::new(Fault::None)),
+            store,
+            |_| {},
+        ));
+        App {
+            chatgpt: ChatGpt::open(dir.to_path_buf()),
+            root: dir.to_path_buf(),
+            parts: Mutex::default(),
+            real,
+            sessions: Mutex::default(),
+            settings: Mutex::new(Settings::default()),
+            session_keys: Mutex::default(),
+            key_store,
+        }
+    }
+
+    #[test]
+    fn loads_old_settings_format() {
+        let old = br#"{"connection":{"provider":"open_ai","model":" gpt-4o ","url":""}}"#;
+        let s = parse_settings(old);
+        assert_eq!(s.connections.len(), 1);
+        assert_eq!(s.connections[0].provider, Provider::OpenAi);
+        assert_eq!(s.connections[0].model, "gpt-4o");
+        assert_eq!(s.active.as_deref(), Some("OpenAi "));
+
+        let empty = br#"{"connection":null}"#;
+        let s = parse_settings(empty);
+        assert!(s.connections.is_empty());
+        assert!(s.active.is_none());
+    }
+
+    #[test]
+    fn damaged_settings_falls_back_to_no_ai() {
+        assert_eq!(parse_settings(b"{not valid json"), Settings::default());
+        assert_eq!(
+            parse_settings(br#"{"connections":"wrong"}"#),
+            Settings::default()
+        );
+        let orphan = br#"{"connections":[{"provider":"ollama","model":"llama3","url":""}],"active":"OpenAi "}"#;
+        let s = parse_settings(orphan);
+        assert_eq!(s.connections.len(), 1);
+        assert!(s.active.is_none());
+    }
+
+    #[test]
+    fn add_update_select_and_remove_connections_deletes_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let ks = MemKeyStore::new(false);
+        let app = test_app(dir.path(), ks.clone());
+
+        let ollama = app
+            .save_connection_inner(
+                Connection {
+                    provider: Provider::Ollama,
+                    model: "llama3.2".into(),
+                    url: String::new(),
+                },
+                String::new(),
+                true,
+            )
+            .unwrap();
+        assert!(ollama.kept);
+
+        let openai = app
+            .save_connection_inner(
+                Connection {
+                    provider: Provider::OpenAi,
+                    model: "gpt-4o-mini".into(),
+                    url: String::new(),
+                },
+                "sk-test-12345".into(),
+                true,
+            )
+            .unwrap();
+        assert!(openai.kept);
+
+        let custom = app
+            .save_connection_inner(
+                Connection {
+                    provider: Provider::Custom,
+                    model: "my-model".into(),
+                    url: "https://ai.example.com/v1".into(),
+                },
+                "custom-secret-99".into(),
+                false,
+            )
+            .unwrap();
+        assert!(custom.kept);
+
+        // Updating model in place keeps one row per provider+url.
+        app.save_connection_inner(
+            Connection {
+                provider: Provider::OpenAi,
+                model: "gpt-4.1-mini".into(),
+                url: String::new(),
+            },
+            String::new(),
+            false,
+        )
+        .unwrap();
+
+        let info = app.info_inner();
+        assert_eq!(info.connections.len(), 3);
+        assert_eq!(info.active.as_deref(), Some(openai.id.as_str()));
+        let saved_openai = info.connections.iter().find(|c| c.id == openai.id).unwrap();
+        assert_eq!(saved_openai.model, "gpt-4.1-mini");
+        assert!(saved_openai.has_key);
+
+        // No key ever appears in settings.json or Info JSON.
+        let disk = std::fs::read_to_string(dir.path().join("settings.json")).unwrap();
+        let info_json = serde_json::to_string(&info).unwrap();
+        assert!(!disk.contains("sk-test-12345") && !disk.contains("custom-secret-99"));
+        assert!(!info_json.contains("sk-test-12345") && !info_json.contains("custom-secret-99"));
+
+        // Selecting No AI and back works.
+        app.select_connection_inner(None).unwrap();
+        assert!(app.info_inner().active.is_none());
+        app.select_connection_inner(Some(openai.id.clone()))
+            .unwrap();
+        assert_eq!(app.info_inner().active.as_deref(), Some(openai.id.as_str()));
+
+        // Removing the active connection falls back to No AI and deletes the key.
+        let res = app.remove_connection_inner(openai.id.clone()).unwrap();
+        assert!(res.was_active);
+        assert!(res.told_openai);
+        assert!(app.info_inner().active.is_none());
+        assert!(ks.get(&openai.id).is_none());
+        assert!(!lock(&app.session_keys).contains_key(&openai.id));
+    }
+
+    #[test]
+    fn session_only_key_when_keyring_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let ks = MemKeyStore::new(true);
+        let app = test_app(dir.path(), ks);
+
+        let saved = app
+            .save_connection_inner(
+                Connection {
+                    provider: Provider::Gemini,
+                    model: "gemini-2.5-flash".into(),
+                    url: String::new(),
+                },
+                "gem-temp-key".into(),
+                true,
+            )
+            .unwrap();
+        assert!(!saved.kept);
+        let info = app.info_inner();
+        assert!(info.connections[0].has_key);
+
+        let disk = std::fs::read_to_string(dir.path().join("settings.json")).unwrap();
+        assert!(!disk.contains("gem-temp-key"));
+
+        app.remove_connection_inner(saved.id.clone()).unwrap();
+        assert!(!lock(&app.session_keys).contains_key(&saved.id));
+    }
 }

@@ -92,7 +92,7 @@ export function App() {
     [cases, find],
   );
   const current = cases.find((c) => c.id === open) ?? null;
-  const ai = info?.settings.connection;
+  const ai = info?.connections.find((c) => c.id === info.active) ?? null;
 
   return (
     <div className={side ? "app" : "app closed"}>

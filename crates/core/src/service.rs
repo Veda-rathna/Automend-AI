@@ -212,11 +212,21 @@ pub fn card(part: Part, system: Option<&Value>) -> ServiceCard {
     }
 }
 
+/// Fixed pages where users can get an AI key or download a local AI tool.
+const AI_PAGES: [&str; 5] = [
+    "https://aistudio.google.com/apikey",
+    "https://platform.openai.com/api-keys",
+    "https://console.anthropic.com/settings/keys",
+    "https://ollama.com/download",
+    "https://lmstudio.ai/",
+];
+
 /// The app opens only pages that are written in this file.
 pub fn known_page(url: &str) -> bool {
     crate::upgrade::known_page(url)
         || BRANDS.iter().any(|b| b.2 == url)
         || [BIT, HUB, CNC].iter().any(|s| s.2 == url)
+        || AI_PAGES.contains(&url)
 }
 
 /// A Google Maps search.
@@ -285,5 +295,14 @@ mod tests {
         assert!(l.starts_with("https://www.google.com/maps/search/?api=1&query=HP%20service%20"));
         assert_eq!(l.matches('&').count(), 1);
         assert!(!known_page("https://www.google.com/"));
+    }
+
+    #[test]
+    fn ai_setup_pages_are_known() {
+        for url in AI_PAGES {
+            assert!(known_page(url), "{url} should be allowed");
+        }
+        assert!(!known_page("https://evil.example.com/keys"));
+        assert!(!known_page("https://platform.openai.com/other"));
     }
 }

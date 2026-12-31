@@ -70,6 +70,14 @@ impl Connection {
         }
     }
 
+    /// Validates the connection's address without making a network request.
+    pub fn check_address(&self) -> Result<(), String> {
+        if self.provider == Provider::ChatGpt {
+            return Ok(());
+        }
+        self.base().map(|_| ())
+    }
+
     fn auth(&self, key: &str) -> Vec<(&'static str, String)> {
         match self.provider {
             Provider::Anthropic => vec![
