@@ -1,9 +1,15 @@
 //! Real PCs. Looks that work the same everywhere live here; Windows adds its
 //! own looks and is the only system with fixes in this version.
 
+#[cfg(all(unix, not(target_os = "macos")))]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 pub mod windows;
 
+#[cfg(not(windows))]
+use crate::parts::Part;
 use crate::pc::*;
 use serde_json::{json, Value};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
@@ -35,6 +41,12 @@ impl Pc for OtherPc {
         Err(PcError::NotAvailable(
             "fixes work on Windows only for now".into(),
         ))
+    }
+    fn parts(&self, stop: &Stop) -> PcResult<Vec<Part>> {
+        #[cfg(target_os = "macos")]
+        return macos::parts(stop);
+        #[cfg(not(target_os = "macos"))]
+        bounded(stop, Duration::from_secs(20), linux::parts)
     }
     fn supports(&self, _: &crate::action::Action) -> bool {
         false

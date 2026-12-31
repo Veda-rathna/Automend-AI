@@ -1,52 +1,113 @@
+<div align="center">
+
+<img src="docs/images/icon.png" width="96" alt="">
+
 # AutoMend
 
-AutoMend is a desktop app that finds out what is wrong with your computer and fixes it with your permission. You describe the problem in your own words. It is made for people who don't want to learn about computers.
+**Finds out what's wrong with your computer, and fixes it only with your permission.**
 
-It is free and open source under the [MIT license](LICENSE).
+[![CI](https://github.com/Veda-rathna/Automend-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/Veda-rathna/Automend-AI/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2f8f63.svg)](LICENSE)
+![Windows, macOS and Linux](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-3a3a38)
 
-> **Early version.** Installers are not signed yet, so Windows and macOS will show a warning. Please try the practice PC first.
+[What it does](#what-it-does) · [Safety](#how-it-keeps-you-safe) · [Get started](#get-started) · [AI is optional](#ai-is-optional) · [Contribute](#contribute)
 
-## What works now
+<img src="docs/images/approval.png" width="820" alt="AutoMend found a dead proxy and asks before turning it off. The card shows the current state, the new state, side effects, undo and the exact change.">
 
-| | Windows | macOS and Linux |
-|---|---|---|
-| Internet, sound and slow-PC problems: find the cause | Yes | Internet, processor, memory and storage only |
-| Automatic fixes and undo | Yes | Not yet |
-| Software or hardware verdict | Basic | Basic |
-| Practice PC (a pretend computer) | Yes | Yes |
+</div>
 
-It works without AI. You can also connect Ollama or LM Studio on your own PC, or your own key for Gemini, OpenAI, Claude or a similar service. Signing in with an existing ChatGPT, Claude or Google plan is planned.
+AutoMend is a free desktop app for people who don't want to learn about computers. You say "my internet is not working" in your own words. AutoMend measures, explains the cause in plain language, and asks before it changes anything. If the fix doesn't help, it puts the setting back and looks for another cause.
+
+> [!NOTE]
+> This is an early version. The installers are not signed yet, so Windows and macOS show a warning. Try the **Practice PC** first: it is a pretend computer, and yours is not touched.
+
+## What it does
+
+- **Repairs step by step.** It checks, explains, asks, fixes, and checks again until you say it works.
+- **Tells software from hardware.** You learn whether you can fix it at home or need a service center.
+- **Helps you get a fair repair.** You see the brand's official service page, shops near you, and a price range in rupees with its sources and dates.
+- **Works offline.** Built-in steps cover common problems without any AI.
+
+<div align="center">
+<img src="docs/images/service.png" width="820" alt="A worn battery: the card shows a price range in rupees, a warranty reminder, the official service page and a map search.">
+</div>
+
+### What works on which system
+
+| | Windows | macOS, Linux |
+|---|:---:|:---:|
+| Internet: find the cause | ✅ | ✅ basic |
+| Slow computer: find the cause | ✅ | ✅ basic |
+| Sound, battery, heat, crashes, storage, printers, Bluetooth | ✅ | Guidance only |
+| Automatic fixes with undo | ✅ | Planned |
+| Service centers and repair prices (India) | ✅ | ✅ |
+| Practice PC | ✅ | ✅ |
+
+Next: a parts check that notices swapped parts after a repair, and an upgrade checker with a budget. See [the plan](docs/PLAN.md) and [the current status](docs/STATUS.md).
 
 ## How it keeps you safe
 
-- **Nothing changes without your yes.** Each card shows the exact change. One yes covers only that one change.
-- **The AI can't run commands.** It can only suggest actions from a short built-in list, and the app checks each suggestion.
-- **Backup first.** The old setting is saved and checked before a change. If that fails, nothing is changed.
-- **One-click undo.** If a setting was changed again later, undo leaves the newer one alone.
-- **No quiet admin rights.** Windows asks you separately for each change that needs them.
-- **Your security software is off limits.** There is no action that can turn it off.
-- **You decide when it's solved.** The app never closes a problem as solved by itself.
-- **You see what is sent.** Your user name, computer name and similar details are removed before anything goes to an online AI.
+| | |
+|---|---|
+| **Your yes comes first** | Every change waits for your click on a card that shows exactly what will happen. One yes covers one change. |
+| **Backup, then change** | The old setting is saved and checked first. If that fails, nothing is changed. |
+| **One-click undo** | If you changed a setting again later, undo leaves your newer choice alone. |
+| **No free hand for the AI** | It can only pick from a short built-in list of actions. It can't run commands. |
+| **Security stays on** | There is no action that turns off your antivirus or firewall. |
+| **You close the case** | Only you can mark a problem as solved. |
+| **Private by default** | Names and similar details are removed before anything goes to an online AI, and you can see what was sent. |
 
-## For developers
+## Get started
 
-Working with an AI coding tool? [AGENTS.md](AGENTS.md) has the rules, [docs/PLAN.md](docs/PLAN.md) the plan and [docs/STATUS.md](docs/STATUS.md) the current state.
-
-You need Rust, Node 22 and the [Tauri requirements](https://v2.tauri.app/start/prerequisites/).
+There is no public release yet. You can build AutoMend yourself with [Rust](https://rustup.rs), [Node 22](https://nodejs.org) and the [Tauri requirements](https://v2.tauri.app/start/prerequisites/):
 
 ```sh
+git clone https://github.com/Veda-rathna/Automend-AI.git
+cd Automend-AI
 npm install
-npm run app          # run the app
-npm run tauri build  # make an installer
-cargo test           # all tests; none of them change your PC
+npm run app            # run the app
+npm run tauri build    # make an installer
 ```
 
-| Folder | Contents |
+## AI is optional
+
+An AI helps with problems that the built-in steps don't cover. Pick one under **Settings**:
+
+| Choice | Cost | Where your text goes |
+|---|---|---|
+| No AI | Free | Nowhere |
+| Ollama or LM Studio | Free | Stays on your computer |
+| Your own key for OpenAI, Claude, Gemini or a similar service | Set by the service | To that service |
+
+Keys are kept in your system's password store. Signing in with a ChatGPT plan is planned.
+
+## Contribute
+
+Bug reports and new built-in steps are welcome. All tests are safe to run on your own computer:
+
+```sh
+npm run build          # once, before the Rust commands
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+<details>
+<summary><b>How the code is organized</b></summary>
+
+| Path | What it does |
 |---|---|
-| `crates/core` | The repair engine: checks, safety gate, backups, undo, AI connections |
+| `crates/core` | Checks, safety gate, backups, undo, built-in steps, AI connections |
+| `crates/core/src/gate.rs` | The only place that can allow a change |
+| `crates/core/tests/acceptance.rs` | The safety rules as tests, on a simulated PC |
 | `src-tauri` | The desktop shell |
-| `ui` | The window (React) |
+| `ui` | The window, in React |
 
-`gate.rs` is the only place that can create the permit needed to change something. `crates/core/tests/acceptance.rs` holds the safety rules as tests on a simulated PC.
+Never set `AUTOMEND_TEST_WRITES` on a real computer. It makes the Windows tests change real settings and restore them, and is meant for the throwaway CI machine.
 
-`AUTOMEND_TEST_WRITES=1` makes the Windows tests change and restore real settings. It is meant only for a throwaway machine such as the CI runner.
+</details>
+
+Working with an AI coding tool? It should read [AGENTS.md](AGENTS.md) first.
+
+## License
+
+[MIT](LICENSE)

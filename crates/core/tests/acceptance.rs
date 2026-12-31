@@ -728,3 +728,180 @@ fn an_interrupted_case_can_go_on() {
     e.interrupted(&mut c);
     assert_eq!(c.waiting, Waiting::Approval);
 }
+
+mod parts_check {
+    use automend_core::parts::*;
+    use automend_core::pc::{Pc, PcResult, Stop};
+    use automend_core::sim::*;
+    use std::time::Duration;
+
+    fn now(pc: &dyn Pc) -> Vec<Part> {
+        read(pc, &Stop::default(), Duration::ZERO).unwrap()
+    }
+    fn record(pc: &SimPc) -> Record {
+        Pending {
+            time: 1,
+            pc: "Test".into(),
+            started: 1000,
+            parts: now(pc),
+        }
+        .finish(now(pc), 5000)
+    }
+    fn answer(r: &Report, k: Kind) -> Answer {
+        r.lines.iter().find(|l| l.kind == k).unwrap().answer
+    }
+
+    #[test]
+    fn an_unchanged_pc_is_never_called_changed() {
+        let pc = SimPc::new(Fault::None);
+        let rec = record(&pc);
+        assert!(rec.restarted);
+        // Another slot order, another name from a new driver, sloppy spacing.
+        {
+            let mut p = pc.parts.lock().unwrap();
+            p.reverse();
+            for x in p.iter_mut() {
+                x.name = format!("{} (new driver)", x.name);
+            }
+        }
+        let r = compare(&rec, &now(&pc));
+        assert!(!r.other_pc);
+        for l in &r.lines {
+            assert!(matches!(l.answer, Answer::Same | Answer::CantTell), "{l:?}");
+        }
+        assert_eq!(answer(&r, Kind::Drive), Answer::Same);
+        assert_eq!(answer(&r, Kind::Battery), Answer::CantTell, "filler number");
+    }
+
+    #[test]
+    fn a_swapped_drive_is_found() {
+        let pc = SimPc::new(Fault::None);
+        let rec = record(&pc);
+        pc.swap(Kind::Drive, "Practice SSD 512GB", "S7XZNF0T112233");
+        let r = compare(&rec, &now(&pc));
+        assert_eq!(answer(&r, Kind::Drive), Answer::Changed);
+        assert_eq!(answer(&r, Kind::Memory), Answer::Same);
+        assert!(!r.other_pc);
+    }
+
+    #[test]
+    fn without_solid_proof_the_answer_is_cant_tell() {
+        let pc = SimPc::new(Fault::None);
+        let rec = record(&pc);
+        pc.swap(Kind::Drive, "Practice SSD 512GB", "S7XZNF0T112233");
+
+        // Not confirmed with a restart.
+        let weak = Record {
+            restarted: false,
+            ..rec.clone()
+        };
+        assert_eq!(
+            answer(&compare(&weak, &now(&pc)), Kind::Drive),
+            Answer::CantTell
+        );
+        // Read through another storage driver.
+        pc.parts.lock().unwrap()[0].how = "raid".into();
+        assert_eq!(
+            answer(&compare(&rec, &now(&pc)), Kind::Drive),
+            Answer::CantTell
+        );
+        // The number is gone.
+        pc.swap(Kind::Drive, "Practice SSD 512GB", "");
+        assert_eq!(
+            answer(&compare(&rec, &now(&pc)), Kind::Drive),
+            Answer::CantTell
+        );
+    }
+
+    #[test]
+    fn a_missing_part_is_not_found_and_a_new_one_is_added() {
+        let pc = SimPc::new(Fault::None);
+        let rec = record(&pc);
+        let ram = {
+            let mut p = pc.parts.lock().unwrap();
+            let i = p.iter().position(|p| p.kind == Kind::Memory).unwrap();
+            p.remove(i)
+        };
+        assert_eq!(
+            answer(&compare(&rec, &now(&pc)), Kind::Memory),
+            Answer::NotFound
+        );
+        let mut p = pc.parts.lock().unwrap();
+        p.push(ram);
+        p.push(Part::new(Kind::Memory, "16 GB", "9B3E77A1", "smbios"));
+        drop(p);
+        let r = compare(&rec, &now(&pc));
+        let mem: Vec<_> = r
+            .lines
+            .iter()
+            .filter(|l| l.kind == Kind::Memory)
+            .map(|l| l.answer)
+            .collect();
+        assert_eq!(mem, [Answer::Same, Answer::Added]);
+    }
+
+    /// A PC whose drive reports another number every time.
+    struct Moody(SimPc, std::sync::atomic::AtomicU32);
+    impl Pc for Moody {
+        fn parts(&self, s: &Stop) -> PcResult<Vec<Part>> {
+            let n = self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.0.swap(Kind::Drive, "SSD", &format!("S5GXNF0R7{n:03}"));
+            self.0.parts(s)
+        }
+        fn check(&self, c: &automend_core::pc::Check, s: &Stop) -> PcResult<serde_json::Value> {
+            self.0.check(c, s)
+        }
+        fn read(&self, s: &automend_core::action::Setting) -> PcResult<serde_json::Value> {
+            self.0.read(s)
+        }
+        fn supports(&self, a: &automend_core::action::Action) -> bool {
+            self.0.supports(a)
+        }
+        fn write(
+            &self,
+            p: &automend_core::gate::Permit,
+            s: &automend_core::action::Setting,
+            e: &serde_json::Value,
+            v: &serde_json::Value,
+        ) -> PcResult<()> {
+            self.0.write(p, s, e, v)
+        }
+        fn run(
+            &self,
+            p: &automend_core::gate::Permit,
+            a: &automend_core::action::Action,
+        ) -> PcResult<()> {
+            self.0.run(p, a)
+        }
+    }
+
+    #[test]
+    fn unstable_and_shared_numbers_prove_nothing() {
+        let pc = Moody(SimPc::new(Fault::None), Default::default());
+        let drive = now(&pc).into_iter().find(|p| p.kind == Kind::Drive);
+        assert_eq!(drive.unwrap().serial, None);
+
+        let pc = SimPc::new(Fault::None);
+        let twin = Part::new(Kind::Memory, "8 GB", "4A7C21D9", "smbios");
+        pc.parts.lock().unwrap().push(twin);
+        assert!(now(&pc)
+            .iter()
+            .filter(|p| p.kind == Kind::Memory)
+            .all(|p| p.serial.is_none()));
+    }
+
+    #[test]
+    fn a_record_of_another_pc_is_noticed() {
+        let pc = SimPc::new(Fault::None);
+        let rec = record(&pc);
+        for (k, s) in [
+            (Kind::Drive, "S7XZNF0T112233"),
+            (Kind::Memory, "77AC19E2"),
+            (Kind::Motherboard, "MB9921KXP4"),
+            (Kind::Wifi, "D83BBF11C204"),
+        ] {
+            pc.swap(k, "Other", s);
+        }
+        assert!(compare(&rec, &now(&pc)).other_pc);
+    }
+}

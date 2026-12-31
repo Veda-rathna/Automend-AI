@@ -3,6 +3,7 @@
 
 use crate::action::{Action, Setting};
 use crate::gate::Permit;
+use crate::parts::Part;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -118,6 +119,8 @@ impl Stop {
 pub trait Pc: Send + Sync {
     fn check(&self, check: &Check, stop: &Stop) -> PcResult<Value>;
     fn read(&self, setting: &Setting) -> PcResult<Value>;
+    /// The parts inside the PC. External devices are left out.
+    fn parts(&self, stop: &Stop) -> PcResult<Vec<Part>>;
     /// True when this system has a way to do the action.
     fn supports(&self, action: &Action) -> bool;
 

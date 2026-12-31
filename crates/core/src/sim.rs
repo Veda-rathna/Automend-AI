@@ -3,6 +3,7 @@
 
 use crate::action::*;
 use crate::gate::Permit;
+use crate::parts::{Kind, Part};
 use crate::pc::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -32,6 +33,7 @@ pub struct SimPc {
     pub log_text: Mutex<String>,
     /// Pretend that Windows ignores writes.
     pub ignore_writes: Mutex<bool>,
+    pub parts: Mutex<Vec<Part>>,
 }
 
 fn key(s: &Setting) -> String {
@@ -48,6 +50,19 @@ impl SimPc {
             writes: Mutex::default(),
             log_text: Mutex::new("The driver \\Driver\\WudfRd failed to load.".into()),
             ignore_writes: Mutex::new(false),
+            parts: Mutex::new(vec![
+                Part::new(Kind::Drive, "Practice SSD 512GB", "S5GXNF0R718234", "nvme"),
+                Part::new(Kind::Memory, "8 GB Practice RAM", "4A7C21D9", "smbios"),
+                Part::new(
+                    Kind::Motherboard,
+                    "Practice board",
+                    "PKLWD0B8JFX3C1",
+                    "smbios",
+                ),
+                Part::new(Kind::Battery, "Practice battery", "To be filled", "report"),
+                Part::new(Kind::Wifi, "Practice Wi-Fi 6", "A4B1C1927F3E", "adapter"),
+                Part::new(Kind::Processor, "Practice processor", "", "system"),
+            ]),
         };
         let proxy = matches!(fault, Fault::DeadProxy | Fault::ProxyAndDns);
         let dns = if fault == Fault::ProxyAndDns {
@@ -97,6 +112,14 @@ impl SimPc {
             .get(&key(s))
             .cloned()
             .unwrap_or(Value::Null)
+    }
+
+    /// Puts another part in, like a workshop would.
+    pub fn swap(&self, kind: Kind, name: &str, serial: &str) {
+        let mut all = self.parts.lock().unwrap();
+        if let Some(p) = all.iter_mut().find(|p| p.kind == kind) {
+            *p = Part::new(kind, name, serial, &p.how.clone());
+        }
     }
 
     pub fn write_count(&self) -> usize {
@@ -229,6 +252,10 @@ impl Pc for SimPc {
             Value::Null => Err(PcError::NotAvailable("no such setting".into())),
             v => Ok(v),
         }
+    }
+
+    fn parts(&self, _: &Stop) -> PcResult<Vec<Part>> {
+        Ok(self.parts.lock().unwrap().clone())
     }
 
     fn supports(&self, action: &Action) -> bool {

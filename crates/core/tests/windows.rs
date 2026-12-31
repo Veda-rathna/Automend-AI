@@ -41,6 +41,31 @@ fn every_look_works() {
     assert_eq!(net["finds_names"], true, "{net}");
 }
 
+#[test]
+fn parts_are_the_same_twice() {
+    use automend_core::parts::*;
+    let stop = Stop::default();
+    let pause = std::time::Duration::from_millis(200);
+    let a = read(&WindowsPc, &stop, pause).unwrap();
+    println!("{a:#?}");
+    assert!(a.iter().any(|p| p.kind == Kind::Processor));
+    assert!(a.iter().any(|p| p.kind == Kind::Motherboard));
+    let record = Record {
+        version: 1,
+        time: 0,
+        pc: "CI".into(),
+        restarted: true,
+        parts: a,
+    };
+    let r = compare(&record, &read(&WindowsPc, &stop, pause).unwrap());
+    assert!(
+        r.lines
+            .iter()
+            .all(|l| matches!(l.answer, Answer::Same | Answer::CantTell)),
+        "{r:#?}"
+    );
+}
+
 fn there_and_back(setting: Setting, value: Value) {
     let dir = tempfile::tempdir().unwrap();
     let gate = Gate::new(

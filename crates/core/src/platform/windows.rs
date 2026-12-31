@@ -7,6 +7,7 @@
 use super::{answers, bounded, common, run, wear};
 use crate::action::*;
 use crate::gate::Permit;
+use crate::parts::{Kind, Part};
 use crate::pc::*;
 use base64::{prelude::BASE64_URL_SAFE_NO_PAD, Engine as _};
 use serde_json::{json, Value};
@@ -139,6 +140,53 @@ const PRINTERS: &str = "ConvertTo-Json -Compress -InputObject @(Get-CimInstance 
 
 const BLUETOOTH: &str = "$r=@(Get-CimInstance Win32_PnPEntity -Filter \"PNPClass='Bluetooth'\" | Where-Object {$_.PNPDeviceID -match '^(USB|PCI|ACPI)'}); \
     @{radio=($r.Count -gt 0); radio_ok=(@($r | Where-Object {$_.ConfigManagerErrorCode -eq 0}).Count -gt 0)} | ConvertTo-Json -Compress";
+
+/// Every number together with how it was read. USB parts are left out, because
+/// they come and go. A list that Windows refuses becomes an empty list.
+const PARTS: &str = "$r=@{}; function Get-Part($k,[scriptblock]$s){ try{$script:r[$k]=@(& $s)}catch{$script:r[$k]=@()} }; \
+    Get-Part 'drive' { Get-PhysicalDisk | Where-Object {[string]$_.BusType -in 'NVMe','SATA','ATA','RAID','SAS','SD','MMC','UFS'} | \
+      ForEach-Object { @{name=\"$($_.FriendlyName) $([math]::Round($_.Size/1e9)) GB\"; serial=[string]$_.SerialNumber; how=[string]$_.BusType} } }; \
+    Get-Part 'memory' { Get-CimInstance Win32_PhysicalMemory | ForEach-Object { \
+      @{name=\"$([math]::Round($_.Capacity/1GB)) GB $($_.Manufacturer) $($_.PartNumber)\"; serial=[string]$_.SerialNumber; how='smbios'} } }; \
+    Get-Part 'motherboard' { Get-CimInstance Win32_BaseBoard | ForEach-Object { \
+      @{name=\"$($_.Manufacturer) $($_.Product)\"; serial=[string]$_.SerialNumber; how='smbios'} } }; \
+    Get-Part 'wifi' { Get-NetAdapter -Physical | Where-Object {$_.PnPDeviceID -like 'PCI*'} | ForEach-Object { \
+      @{name=($_.InterfaceDescription -replace ' #\\d+$',''); serial=[string]$_.PermanentAddress; how='adapter'} } }; \
+    Get-Part 'screen' { $in=@(Get-CimInstance -Namespace root/wmi WmiMonitorConnectionParams | \
+        Where-Object {$_.VideoOutputTechnology -in 6,11,13,2147483648}).InstanceName; \
+      Get-CimInstance -Namespace root/wmi WmiMonitorID | Where-Object {$in -contains $_.InstanceName} | ForEach-Object { \
+        $t={param($a) -join ($a | Where-Object {$_} | ForEach-Object {[char]$_})}; \
+        @{name=\"$(& $t $_.ManufacturerName) $(& $t $_.ProductCodeID)\"; serial=(& $t $_.SerialNumberID); how='edid'} } }; \
+    Get-Part 'processor' { Get-CimInstance Win32_Processor | ForEach-Object { @{name=[string]$_.Name; serial=''; how='system'} } }; \
+    Get-Part 'graphics' { Get-CimInstance Win32_PnPEntity -Filter \"PNPClass='Display'\" | Where-Object {$_.PNPDeviceID -like 'PCI*'} | \
+      ForEach-Object { @{name=[string]$_.Name; serial=''; how='system'} } }; \
+    Get-Part 'battery' { if(@(Get-CimInstance Win32_Battery).Count){ $f=[IO.Path]::GetTempFileName(); try { \
+        & \"$PSHOME\\..\\..\\powercfg.exe\" /batteryreport /xml /output $f | Out-Null; \
+        ([xml](Get-Content -LiteralPath $f -Raw)).BatteryReport.Batteries.Battery | Where-Object {$_} | ForEach-Object { \
+          @{name=\"$($_.Manufacturer) $($_.Id)\"; serial=[string]$_.SerialNumber; how='report'} } \
+      } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue } } }; \
+    ConvertTo-Json -Compress -Depth 4 -InputObject $r";
+
+fn parts(v: &Value) -> Vec<Part> {
+    [
+        ("drive", Kind::Drive),
+        ("memory", Kind::Memory),
+        ("motherboard", Kind::Motherboard),
+        ("wifi", Kind::Wifi),
+        ("screen", Kind::Screen),
+        ("processor", Kind::Processor),
+        ("graphics", Kind::Graphics),
+        ("battery", Kind::Battery),
+    ]
+    .into_iter()
+    .flat_map(|(k, kind)| {
+        list(v[k].clone()).into_iter().map(move |p| {
+            let t = |k: &str| p[k].as_str().unwrap_or("").to_string();
+            Part::new(kind, &t("name"), &t("serial"), &t("how"))
+        })
+    })
+    .collect()
+}
 
 /// Adds up the packs, and leaves the wear out when the numbers make no sense.
 fn battery(v: Value) -> Value {
@@ -540,6 +588,10 @@ impl Pc for WindowsPc {
             Setting::PowerPlan => json!(power_plan(stop)?),
             Setting::EqualizerConfig => json!(read_equalizer(stop)?),
         })
+    }
+
+    fn parts(&self, stop: &Stop) -> PcResult<Vec<Part>> {
+        Ok(parts(&ps_json(PARTS, &[], stop)?))
     }
 
     fn supports(&self, action: &Action) -> bool {

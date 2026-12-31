@@ -9,6 +9,7 @@ pub mod ai;
 pub mod case;
 pub mod engine;
 pub mod gate;
+pub mod parts;
 pub mod pc;
 pub mod platform;
 pub mod playbooks;
