@@ -5,7 +5,9 @@ use automend_core::case::{Case, Place};
 use automend_core::engine::{Brain, Engine, Reply};
 use automend_core::gate::Change;
 use automend_core::pc::{Pc, Stop};
+use automend_core::platform;
 use automend_core::playbooks::{area, Area, Playbook};
+use automend_core::service;
 use automend_core::sim::{Fault, SimPc};
 use automend_core::store::Store;
 use serde::{Deserialize, Serialize};
@@ -157,7 +159,10 @@ fn start_case(app: AppHandle, state: State<App>, text: String, practice: bool) -
     let (engine, brain): (_, Box<dyn Brain>) = if practice {
         let fault = match area(text) {
             Area::Internet => Fault::ProxyAndDns,
-            Area::Slow => Fault::FailingDrive,
+            Area::Slow | Area::Storage => Fault::FailingDrive,
+            Area::Battery => Fault::WornBattery,
+            Area::Crash => Fault::Crashes,
+            Area::Printer => Fault::PrintingStopped,
             _ => Fault::Muted,
         };
         let dir = state.root.join("practice").join(&case.id);
@@ -365,6 +370,20 @@ fn open_place(place: Place) {
     let _ = place;
 }
 
+/// Opens a page in the user's browser. Only pages written into the app.
+#[tauri::command]
+fn open_page(url: String) -> Res<()> {
+    if !service::known_page(&url) {
+        return Err("AutoMend doesn't know this page.".into());
+    }
+    platform::browse(&url).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_map(words: String, city: String) -> Res<()> {
+    platform::browse(&service::map_link(&words, &city)).map_err(|e| e.to_string())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -402,7 +421,9 @@ pub fn run() {
             list_models,
             save_settings,
             forget_key,
-            open_place
+            open_place,
+            open_page,
+            open_map
         ])
         .run(tauri::generate_context!())
         .expect("AutoMend could not start");

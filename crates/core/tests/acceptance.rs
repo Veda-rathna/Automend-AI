@@ -8,6 +8,7 @@ use automend_core::gate::*;
 use automend_core::pc::*;
 use automend_core::playbooks::Playbook;
 use automend_core::redact::Redactor;
+use automend_core::service::*;
 use automend_core::sim::*;
 use automend_core::store::Store;
 use serde_json::{json, Value};
@@ -327,6 +328,105 @@ fn hands_on_and_workshop_cases_change_nothing() {
     assert_eq!(r.pc.write_count() + r2.pc.write_count(), 0);
 }
 
+fn service_card(c: &Case) -> ServiceCard {
+    c.events
+        .iter()
+        .find_map(|e| match e {
+            Event::Service { card } => Some((**card).clone()),
+            _ => None,
+        })
+        .expect("a service card is shown")
+}
+
+#[test]
+fn a_worn_battery_leads_to_a_service_card_with_sources() {
+    let r = rig(Fault::WornBattery);
+    let mut c = Case::new("my battery drains fast");
+    r.engine.run(&mut c, &mut Playbook::default(), &r.stop);
+    let card = service_card(&c);
+    assert_eq!(card.part, Part::Battery);
+    assert_eq!(card.brand.as_deref(), Some("HP"));
+    assert!(card.prices.unwrap().sources.len() >= 2);
+    assert_eq!(c.waiting, Waiting::Confirmation);
+    assert_eq!(r.pc.write_count(), 0);
+}
+
+#[test]
+fn software_faults_are_never_sent_to_a_shop() {
+    for (fault, text) in [
+        (Fault::DeadProxy, "internet is down"),
+        (Fault::ProxyAndDns, "wifi has no internet"),
+        (Fault::Muted, "no sound"),
+        (Fault::PrintingStopped, "my printer does not print"),
+        (Fault::None, "battery drains"),
+        (Fault::None, "my laptop is slow"),
+        (Fault::None, "bluetooth is not working"),
+    ] {
+        let r = rig(fault);
+        let mut b = Playbook::default();
+        let mut c = Case::new(text);
+        r.engine.run(&mut c, &mut b, &r.stop);
+        assert!(
+            !c.events.iter().any(|e| matches!(e, Event::Service { .. })),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn an_ai_cannot_send_the_user_to_a_shop_without_evidence() {
+    let r = rig(Fault::None);
+    let told = Arc::new(Mutex::new(vec![]));
+    let mut b = Script(
+        VecDeque::from([Step::Verdict {
+            verdict: VerdictKind::Workshop,
+            text: "Replace the motherboard.".into(),
+            part: Some(Part::Motherboard),
+        }]),
+        told.clone(),
+    );
+    let mut c = Case::new("something is odd");
+    r.engine.run(&mut c, &mut b, &r.stop);
+    assert!(told.lock().unwrap()[0]["error"].is_string());
+    assert!(!c
+        .events
+        .iter()
+        .any(|e| matches!(e, Event::Verdict { .. } | Event::Service { .. })));
+}
+
+#[test]
+fn a_screen_goes_to_a_shop_only_after_the_other_screen_test() {
+    let r = rig(Fault::None);
+    let mut b = Playbook::default();
+    let mut c = Case::new("my screen flickers");
+    r.engine.run(&mut c, &mut b, &r.stop);
+    r.engine.confirm(&mut c, &mut b, Reply::NotFixed, &r.stop);
+    assert_eq!(c.waiting, Waiting::Answer);
+    assert!(!c.events.iter().any(|e| matches!(e, Event::Service { .. })));
+    r.engine
+        .message(&mut c, &mut b, "Yes, it looks fine there", &r.stop);
+    assert_eq!(service_card(&c).part, Part::Screen);
+}
+
+#[test]
+fn a_stopped_printing_service_is_fixed_with_a_yes() {
+    let r = rig(Fault::PrintingStopped);
+    let mut b = Playbook::default();
+    let mut c = Case::new("my printer does not print");
+    r.engine.run(&mut c, &mut b, &r.stop);
+    let s = Setting::ServiceRunning {
+        service: Service::Printing,
+    };
+    assert_eq!(
+        r.pc.peek(&s),
+        json!(false),
+        "nothing changes before the yes"
+    );
+    let p = card(&c);
+    r.engine.approve(&mut c, &mut b, &p.fingerprint, &r.stop);
+    assert_eq!(r.pc.peek(&s), json!(true));
+}
+
 #[test]
 fn every_playbook_ends_without_a_false_fix() {
     for fault in [
@@ -335,8 +435,23 @@ fn every_playbook_ends_without_a_false_fix() {
         Fault::ProxyAndDns,
         Fault::Muted,
         Fault::FailingDrive,
+        Fault::WornBattery,
+        Fault::Crashes,
+        Fault::PrintingStopped,
     ] {
-        for text in ["internet is down", "no sound", "pc is slow"] {
+        for text in [
+            "internet is down",
+            "no sound",
+            "pc is slow",
+            "battery drains",
+            "laptop is too hot",
+            "blue screen again",
+            "screen flickers",
+            "disk is full",
+            "printer is dead",
+            "bluetooth fails",
+            "my hinge snapped",
+        ] {
             let r = rig(fault);
             let mut b = Playbook::default();
             let mut c = Case::new(text);
@@ -352,6 +467,7 @@ fn every_playbook_ends_without_a_false_fix() {
                         r.engine.confirm(&mut c, &mut b, Reply::NotFixed, &r.stop)
                     }
                     Waiting::SoundTest => r.engine.sound_test(&mut c, &mut b, true, &r.stop),
+                    Waiting::Answer => r.engine.message(&mut c, &mut b, "can't", &r.stop),
                     _ => break,
                 }
             }

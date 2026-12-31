@@ -30,6 +30,13 @@ pub enum Check {
     DiskHealth,
     RecentUpdates,
     SystemErrors,
+    Battery,
+    /// Crashes, sudden power losses and faults the hardware itself reported.
+    HardwareErrors,
+    /// Parts that the system lists with a problem.
+    ProblemDevices,
+    Printers,
+    Bluetooth,
 }
 
 impl Check {
@@ -48,6 +55,11 @@ impl Check {
             Check::DiskHealth => "Checking the health of your drives",
             Check::RecentUpdates => "Looking at recent Windows updates",
             Check::SystemErrors => "Reading recent system errors",
+            Check::Battery => "Measuring how worn the battery is",
+            Check::HardwareErrors => "Looking for crashes and hardware faults",
+            Check::ProblemDevices => "Looking for parts that report a problem",
+            Check::Printers => "Checking your printers",
+            Check::Bluetooth => "Checking Bluetooth",
         }
     }
 

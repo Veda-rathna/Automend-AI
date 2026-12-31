@@ -171,7 +171,7 @@ How to work:
 3. Record a theory with its evidence before proposing a fix. Say what is measured, what is likely and what is unknown. Never present a guess as fact.
 4. Propose one small fix at a time with propose_fix. If it only works around the cause, set workaround to true.
 5. If the user says it did not help, your theory was wrong. Say so, compare with earlier readings and test another explanation. Do not repeat a fix.
-6. Give a verdict: software, simple_hardware (safe to do by hand without opening the PC), workshop (a service center must do it), danger, or unsure.
+6. Give a verdict: software, simple_hardware (safe to do by hand without opening the PC), workshop (a service center must do it, needs a theory with evidence first), danger, or unsure. After a workshop verdict AutoMend itself shows the service center and the price range, so never state either.
 
 Limits:
 - You cannot change the PC. Only the user can approve a card. Never say something is fixed or changed unless a message in square brackets says so.
@@ -188,7 +188,7 @@ fn tools() -> Vec<(&'static str, &'static str, Value)> {
             json!({
                 "type": "object",
                 "properties": {
-                    "check": {"type": "string", "enum": ["system_info", "internet", "proxy", "dns", "audio", "speaker_tone", "speaker_levels", "equalizer", "performance", "startup_apps", "disk_health", "recent_updates", "system_errors"]},
+                    "check": {"type": "string", "enum": ["system_info", "internet", "proxy", "dns", "audio", "speaker_tone", "speaker_levels", "equalizer", "performance", "startup_apps", "disk_health", "recent_updates", "system_errors", "battery", "hardware_errors", "problem_devices", "printers", "bluetooth"]},
                     "channel": {"type": "integer", "description": "Only for speaker_tone. 0 is front left."}
                 },
                 "required": ["check"]
@@ -225,7 +225,8 @@ fn tools() -> Vec<(&'static str, &'static str, Value)> {
                 "type": "object",
                 "properties": {
                     "verdict": {"type": "string", "enum": ["software", "simple_hardware", "workshop", "danger", "unsure"]},
-                    "text": {"type": "string"}
+                    "text": {"type": "string"},
+                    "part": {"type": "string", "description": "For workshop: the part that failed", "enum": ["drive", "battery", "screen", "keyboard", "hinge", "charging_port", "fan", "memory", "motherboard", "unknown"]}
                 },
                 "required": ["verdict", "text"]
             }),
@@ -253,7 +254,7 @@ fn tools() -> Vec<(&'static str, &'static str, Value)> {
                 "properties": {
                     "text": {"type": "string"},
                     "steps": {"type": "array", "items": {"type": "string"}},
-                    "open": {"type": "string", "enum": ["sound", "network", "storage", "startup_apps", "updates", "bluetooth", "printers"]}
+                    "open": {"type": "string", "enum": ["sound", "network", "storage", "startup_apps", "updates", "bluetooth", "printers", "battery"]}
                 },
                 "required": ["text", "steps"]
             }),
@@ -331,6 +332,7 @@ pub fn step_from(call: &Call) -> Result<Step, String> {
         "give_verdict" => Step::Verdict {
             verdict: serde_json::from_value(a["verdict"].clone()).map_err(bad)?,
             text: text("text"),
+            part: serde_json::from_value(a["part"].clone()).ok(),
         },
         "propose_fix" => Step::Propose {
             action: serde_json::from_value::<Action>(a["action"].clone()).map_err(bad)?,

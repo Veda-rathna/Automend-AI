@@ -25,6 +25,11 @@ fn every_look_works() {
         Check::DiskHealth,
         Check::RecentUpdates,
         Check::SystemErrors,
+        Check::Battery,
+        Check::HardwareErrors,
+        Check::ProblemDevices,
+        Check::Printers,
+        Check::Bluetooth,
     ] {
         let r = WindowsPc.check(&c, &stop);
         println!("{c:?}: {r:?}");

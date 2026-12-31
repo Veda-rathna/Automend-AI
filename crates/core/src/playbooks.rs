@@ -8,6 +8,7 @@ use crate::action::{Action, Service, Setting, PLAN_BALANCED, PLAN_SAVER};
 use crate::case::*;
 use crate::engine::{Brain, Step};
 use crate::pc::{Check, Stop};
+use crate::service::Part;
 use serde_json::{json, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,6 +16,13 @@ pub enum Area {
     Internet,
     Sound,
     Slow,
+    Battery,
+    Heat,
+    Crash,
+    Screen,
+    Storage,
+    Printer,
+    Bluetooth,
     Unknown,
 }
 
@@ -43,7 +51,56 @@ pub fn danger(text: &str) -> bool {
 pub fn area(text: &str) -> Area {
     let t = text.to_lowercase();
     let has = |w: &[&str]| w.iter().any(|w| t.contains(w));
-    if has(&[
+    if has(&["printer", "printing", "print "]) || t.ends_with("print") {
+        Area::Printer
+    } else if t.contains("bluetooth") {
+        Area::Bluetooth
+    } else if has(&["battery", "charging", "charge", "charger", "drains"]) {
+        Area::Battery
+    } else if has(&[
+        "blue screen",
+        "bluescreen",
+        "crash",
+        "restarts",
+        "restarting",
+        "turns off",
+        "shuts down",
+        "switches off",
+        "reboot",
+    ]) {
+        Area::Crash
+    } else if has(&[
+        "overheat",
+        "too hot",
+        "very hot",
+        " heat",
+        "fan is",
+        "fan noise",
+        "loud fan",
+    ]) {
+        Area::Heat
+    } else if has(&[
+        "flicker",
+        "lines on",
+        "black screen",
+        "blank screen",
+        "display",
+        "screen",
+        "monitor",
+    ]) {
+        Area::Screen
+    } else if has(&[
+        "storage",
+        "disk full",
+        "disk is full",
+        "drive is full",
+        "disk space",
+        "low space",
+        "out of space",
+        "no space",
+    ]) {
+        Area::Storage
+    } else if has(&[
         "sound",
         "audio",
         "speaker",
@@ -77,6 +134,58 @@ pub fn area(text: &str) -> Area {
     }
 }
 
+/// Damage that anyone can see. Nothing on the PC has to be measured for it.
+/// "Broken" is left out, because people also say it about software.
+fn visible_damage(text: &str) -> Option<Part> {
+    let t = text.to_lowercase();
+    let has = |w: &[&str]| w.iter().any(|w| t.contains(w));
+    let harm = has(&[
+        "crack", "shatter", "snapped", "came off", "come off", "fell off", "bent",
+    ]);
+    if !harm {
+        return None;
+    }
+    if has(&["hinge", " lid"]) {
+        Some(Part::Hinge)
+    } else if has(&[
+        "charging port",
+        "charger port",
+        "power port",
+        "charging socket",
+    ]) {
+        Some(Part::ChargingPort)
+    } else if has(&["screen", "display"]) {
+        Some(Part::Screen)
+    } else if has(&["keyboard", " key ", " keys "]) {
+        Some(Part::Keyboard)
+    } else {
+        None
+    }
+}
+
+const OTHER_SCREEN: &str = "One test tells a faulty screen from a faulty PC. Connect the PC to a TV or another monitor with a cable. Is the picture good there? Please answer yes or no. If you can't try it, say \"can't\".";
+
+/// The user's answer to the other-screen test: `None` until it was asked.
+fn other_screen(case: &Case) -> Option<Option<bool>> {
+    let at = case
+        .events
+        .iter()
+        .rposition(|e| matches!(e, Event::Say { text } if text == OTHER_SCREEN))?;
+    let words = case.events[at..].iter().find_map(|e| match e {
+        Event::User { text } => Some(text.to_lowercase()),
+        _ => None,
+    })?;
+    let first = words
+        .split(|c: char| !c.is_alphabetic())
+        .find(|w| !w.is_empty())
+        .unwrap_or("");
+    Some(match first {
+        "yes" | "yeah" | "yep" | "good" => Some(true),
+        "no" | "nope" | "not" => Some(false),
+        _ => None,
+    })
+}
+
 #[derive(Default)]
 pub struct Playbook {
     /// Step that must follow the last one, such as the fix after its theory.
@@ -89,6 +198,20 @@ struct Cause {
     evidence: Vec<String>,
     verdict: VerdictKind,
     fix: Fix,
+}
+
+/// The part behind a cause that needs a workshop.
+fn part_of(cause: &str) -> Option<Part> {
+    Some(match cause {
+        "failing-drive" => Part::Drive,
+        "worn-battery" => Part::Battery,
+        "screen-panel" | "damage-screen" => Part::Screen,
+        "blocked-fan" => Part::Fan,
+        "damage-hinge" => Part::Hinge,
+        "damage-port" => Part::ChargingPort,
+        "damage-keyboard" => Part::Keyboard,
+        _ => return None,
+    })
 }
 
 enum Fix {
@@ -140,6 +263,30 @@ impl Brain for Playbook {
                 ),
             }));
         }
+        if let Some(part) = case.reported.iter().rev().find_map(|t| visible_damage(t)) {
+            let id = match part {
+                Part::Hinge => "damage-hinge",
+                Part::ChargingPort => "damage-port",
+                Part::Keyboard => "damage-keyboard",
+                _ => "damage-screen",
+            };
+            if !tried(case, id) {
+                return Ok(self.explain(Cause {
+                    id,
+                    text: format!("The {} is damaged.", part.plain()),
+                    evidence: vec!["You can see the damage yourself.".into()],
+                    verdict: VerdictKind::Workshop,
+                    fix: hands(
+                        &[
+                            "Copy your important files to another drive or cloud storage while the PC still works.",
+                            "Don't press on the damaged part or force it.",
+                            "Ask for a written price before you agree to the repair.",
+                        ],
+                        None,
+                    ),
+                }));
+            }
+        }
         // The newest message that names an area wins, so a follow-up can switch.
         let area = case
             .reported
@@ -155,9 +302,29 @@ impl Brain for Playbook {
                 &[Check::DiskHealth, Check::Performance, Check::StartupApps],
                 slow,
             ),
+            Area::Battery => (&[Check::Battery, Check::Performance], battery),
+            Area::Heat => (&[Check::Performance, Check::HardwareErrors], heat),
+            Area::Crash => (
+                &[
+                    Check::HardwareErrors,
+                    Check::DiskHealth,
+                    Check::ProblemDevices,
+                    Check::RecentUpdates,
+                ],
+                crash,
+            ),
+            Area::Screen => (&[Check::ProblemDevices], screen),
+            Area::Storage => (&[Check::DiskHealth, Check::Performance], storage),
+            Area::Printer => (&[Check::Printers], printer),
+            Area::Bluetooth => (&[Check::Bluetooth], bluetooth),
+            Area::Unknown if case.reported.iter().any(|t| visible_damage(t).is_some()) => {
+                return Ok(Step::GiveUp {
+                    text: "Only a person looking at the damage can say more. A service center can tell you if it is worth repairing.".into(),
+                })
+            }
             Area::Unknown => {
                 return Ok(Step::Ask {
-                    question: "Without an AI connected, I can fix internet, sound and slow-PC problems. Is it one of those? For anything else, connect an AI under Settings. A free local one works too.".into(),
+                    question: "Without an AI connected, I know problems with internet, sound, speed, battery, heat, crashes, screen, storage, printers and Bluetooth. Which one is closest? For anything else, connect an AI under Settings. A free local one works too.".into(),
                 })
             }
         };
@@ -177,10 +344,21 @@ impl Brain for Playbook {
                 return Ok(self.explain(cause));
             }
         }
+        if area == Area::Screen && other_screen(case).is_none() {
+            return Ok(Step::Ask {
+                question: OTHER_SCREEN.into(),
+            });
+        }
         Ok(Step::GiveUp {
             text: match area {
                 Area::Internet => "I couldn't find the cause with the checks I have for the internet. The remaining ones are the router, your provider or the network hardware. Try another device on the same connection. If that fails too, call your provider.",
                 Area::Sound => "I've ruled out the sound causes I can test. Try another speaker or headphone. If that is silent too, the sound hardware may be faulty and a service center should check it.",
+                Area::Battery => "I didn't find a battery fault that I can measure. If the battery still runs down fast or won't charge, ask a service center to test the charger and the charging port.",
+                Area::Heat | Area::Crash => "I've ruled out the causes I can test. A service center can test the cooling, memory and power supply. Tell them when it happens and what you were doing.",
+                Area::Screen => "I can't tell which part is at fault from here. A service center can test the screen, its cable and the graphics part.",
+                Area::Storage => "Your main drive has enough free space, and I found no fault on it.",
+                Area::Printer => "I've ruled out the printer causes I can test. Try printing from another PC or phone. If that fails too, the printer itself needs service.",
+                Area::Bluetooth => "I've ruled out the Bluetooth causes I can test. Try the device with a phone. If it fails there too, the device itself is faulty.",
                 _ => "I've ruled out the causes I can test. If the PC is still slow after a restart, a service center can test the drive and memory.",
             }
             .into(),
@@ -212,7 +390,12 @@ impl Playbook {
                 measure: Some(measure),
             },
             Fix::Hands { steps, open } => Step::Guide {
-                text: "Please try this:".into(),
+                text: match c.verdict {
+                    VerdictKind::Workshop => "Until the repair:",
+                    VerdictKind::Danger => "Please do this:",
+                    _ => "Please try this:",
+                }
+                .into(),
                 steps,
                 open,
             },
@@ -221,6 +404,7 @@ impl Playbook {
             fix,
             Step::Verdict {
                 verdict: c.verdict,
+                part: part_of(c.id),
                 text: match c.verdict {
                     VerdictKind::Software => "This looks like a software problem that can be fixed here.",
                     VerdictKind::SimpleHardware => "This looks like something simple you can do by hand, without opening the PC.",
@@ -618,5 +802,423 @@ fn slow(case: &Case) -> Vec<Cause> {
             fix: hands(&["Save your work.", "Choose Restart, not Shut down."], None),
         });
     }
+    out
+}
+
+fn battery(case: &Case) -> Vec<Cause> {
+    let b = case.reading(&Check::Battery);
+    let mut out = vec![];
+    if is(b, "present", false) {
+        return out;
+    }
+    let charge = b.and_then(|b| b["charge_percent"].as_u64());
+    if is(b, "plugged_in", true) && is(b, "charging", false) && charge.is_some_and(|c| c < 60) {
+        out.push(Cause {
+            id: "not-charging",
+            text: "The charger is connected, but the battery isn't filling up.".into(),
+            evidence: vec![format!(
+                "The battery is at {}% and is not charging.",
+                charge.unwrap_or(0)
+            )],
+            verdict: VerdictKind::SimpleHardware,
+            fix: hands(
+                &[
+                    "Use the charger that came with this PC. A phone charger is often too weak.",
+                    "Plug it straight into the wall, not through an extension board.",
+                    "Shut the PC down, unplug the charger, wait one minute, then connect it again.",
+                    "If the plug or port feels very hot or loose, stop using it.",
+                ],
+                None,
+            ),
+        });
+    }
+    // Wear is normal. Only a battery that lost a good third of its capacity
+    // explains a clearly shorter run time.
+    if let Some(h) = b
+        .and_then(|b| b["health_percent"].as_u64())
+        .filter(|h| *h < 65)
+    {
+        out.push(Cause {
+            id: "worn-battery",
+            text: "Your battery is worn out, so it runs down quickly.".into(),
+            evidence: vec![format!(
+                "Fully charged, it now holds {h}% of what it held when new."
+            )],
+            verdict: VerdictKind::Workshop,
+            fix: hands(
+                &[
+                    "You can keep using the PC with the charger connected.",
+                    "If the case bulges or the touchpad lifts, switch the PC off and stop using it.",
+                    "Ask for an original battery and a written price before you agree.",
+                ],
+                None,
+            ),
+        });
+    }
+    out.extend(
+        slow(case)
+            .into_iter()
+            .filter(|c| c.id == "cpu-busy")
+            .map(|c| Cause {
+                text: "An app is working hard and uses up the battery.".into(),
+                ..c
+            }),
+    );
+    out.push(Cause {
+        id: "battery-use",
+        text: "Something you use may be draining the battery.".into(),
+        evidence: vec![match b.and_then(|b| b["health_percent"].as_u64()) {
+            Some(h) => format!(
+                "The battery itself is in fair shape. It holds {h}% of what it held when new."
+            ),
+            None => "The PC doesn't say how worn the battery is.".into(),
+        }],
+        verdict: VerdictKind::Unsure,
+        fix: hands(
+            &[
+                "Open the battery settings and look at which apps used the most.",
+                "Close or remove the ones at the top that you don't need.",
+                "Lower the screen brightness. It is often the biggest user.",
+            ],
+            Some(Place::Battery),
+        ),
+    });
+    out
+}
+
+fn heat(case: &Case) -> Vec<Cause> {
+    let mut out: Vec<_> = slow(case)
+        .into_iter()
+        .filter(|c| c.id == "cpu-busy")
+        .collect();
+    out.push(Cause {
+        id: "blocked-air",
+        text: "The PC may not get enough air.".into(),
+        evidence: vec!["Blocked vents are the most common reason for heat and a loud fan.".into()],
+        verdict: VerdictKind::SimpleHardware,
+        fix: hands(
+            &[
+                "Put the PC on a hard, flat table. Beds, sofas and laps block the vents.",
+                "Shut it down, then wipe dust off the vents with a dry, soft brush.",
+                "Keep it out of the sun and use it for 15 minutes to compare.",
+            ],
+            None,
+        ),
+    });
+    if tried(case, "blocked-air") {
+        out.push(Cause {
+            id: "blocked-fan",
+            text: "Dust inside, old cooling paste or a weak fan may keep the heat in.".into(),
+            evidence: vec!["It still gets hot with free vents.".into()],
+            verdict: VerdictKind::Workshop,
+            fix: hands(
+                &[
+                    "Ask for a cleaning and new cooling paste first. That is much cheaper than new parts.",
+                    "Until then, avoid games and video editing.",
+                ],
+                None,
+            ),
+        });
+    }
+    out
+}
+
+fn crash(case: &Case) -> Vec<Cause> {
+    let faults = case.reading(&Check::HardwareErrors);
+    let count = |k: &str| faults.and_then(|f| f[k].as_u64()).unwrap_or(0);
+    let mut out: Vec<_> = slow(case)
+        .into_iter()
+        .filter(|c| c.id == "failing-drive")
+        .collect();
+    if count("hardware_faults") >= 2 {
+        out.push(Cause {
+            id: "hardware-fault",
+            text: "A part inside the PC keeps failing, and that stops the PC.".into(),
+            evidence: vec![format!(
+                "The hardware itself reported {} serious faults in the last 30 days.",
+                count("hardware_faults")
+            )],
+            verdict: VerdictKind::Workshop,
+            fix: hands(
+                &[
+                    "Copy your important files to another drive or cloud storage now.",
+                    "Tell the service center: \"Windows logged fatal hardware errors (WHEA)\".",
+                    "Ask them to find the part first and give you a written price.",
+                ],
+                None,
+            ),
+        });
+    }
+    if let Some(d) = case
+        .reading(&Check::ProblemDevices)
+        .and_then(|d| d["devices"].as_array())
+        // 22 means the user switched it off. 28 means no driver, which can't crash.
+        .and_then(|d| {
+            d.iter()
+                .find(|d| ![22, 28, 45].contains(&d["code"].as_u64().unwrap_or(0)))
+        })
+    {
+        out.push(device_problem(d));
+    }
+    if case
+        .reading(&Check::RecentUpdates)
+        .is_some_and(|u| u["updates"].as_array().is_some_and(|u| !u.is_empty()))
+        || count("crashes") > 0
+    {
+        out.push(Cause {
+            id: "update-drivers",
+            text: "A driver or a recent update may be making the PC crash.".into(),
+            evidence: vec![match count("crashes") {
+                0 => "Windows installed updates recently.".into(),
+                n => format!("Windows recorded {n} crashes in the last 30 days and no serious hardware fault."),
+            }],
+            verdict: VerdictKind::Unsure,
+            fix: hands(
+                &[
+                    "Open Windows Update and install everything that is waiting.",
+                    "Then open Advanced options and Optional updates, and install the driver updates.",
+                    "Restart, and use the PC as usual for a day.",
+                ],
+                Some(Place::Updates),
+            ),
+        });
+    }
+    out.push(Cause {
+        id: "memory-test",
+        text: "The memory could be faulty. Windows has its own test for that.".into(),
+        evidence: vec!["Faulty memory causes crashes at random moments.".into()],
+        verdict: VerdictKind::Unsure,
+        fix: hands(
+            &[
+                "Save your work. The test restarts the PC and takes about 20 minutes.",
+                "Open Start, type \"Windows Memory Diagnostic\" and choose Restart now.",
+                "If it finds problems, write down the message and show it to a service center.",
+            ],
+            None,
+        ),
+    });
+    out
+}
+
+fn device_problem(d: &Value) -> Cause {
+    let name = d["name"].as_str().filter(|n| !n.is_empty());
+    Cause {
+        id: "device-problem",
+        text: format!(
+            "Windows has a problem with this part: {}.",
+            name.unwrap_or("unknown device")
+        ),
+        evidence: vec![format!("Windows reports code {} for it.", d["code"])],
+        verdict: VerdictKind::Unsure,
+        fix: hands(
+            &[
+                "Restart the PC. This alone often clears it.",
+                "Open Windows Update, then Advanced options and Optional updates, and install the drivers listed there.",
+                "If you can unplug the device, unplug it, wait ten seconds and connect it again.",
+            ],
+            Some(Place::Updates),
+        ),
+    }
+}
+
+fn screen(case: &Case) -> Vec<Cause> {
+    let mut out = vec![];
+    if let Some(d) = case
+        .reading(&Check::ProblemDevices)
+        .and_then(|d| d["devices"].as_array())
+        .and_then(|d| d.iter().find(|d| d["kind"] == "Display"))
+    {
+        out.push(device_problem(d));
+    }
+    out.push(Cause {
+        id: "display-reset",
+        text: "The part of Windows that draws the picture may be stuck.".into(),
+        evidence: vec!["This is the most harmless cause, so it is worth trying first.".into()],
+        verdict: VerdictKind::Unsure,
+        fix: hands(
+            &[
+                "Hold the Windows key, Ctrl and Shift together and press B. The screen blinks once.",
+                "If you use a separate monitor, push its cable in firmly at both ends.",
+                "Restart the PC.",
+            ],
+            None,
+        ),
+    });
+    if other_screen(case) == Some(Some(true)) {
+        out.push(Cause {
+            id: "screen-panel",
+            text:
+                "The screen or its cable is faulty. The rest of the PC draws the picture correctly."
+                    .into(),
+            evidence: vec!["You said the picture is good on another screen.".into()],
+            verdict: VerdictKind::Workshop,
+            fix: hands(
+                &[
+                    "Until the repair, you can use the PC with the other screen.",
+                    "Ask them to check the screen cable first. It is cheaper than a new screen.",
+                ],
+                None,
+            ),
+        });
+    }
+    if other_screen(case) == Some(Some(false)) {
+        out.push(Cause {
+            id: "graphics-part",
+            text: "The graphics part of the PC may be faulty.".into(),
+            evidence: vec![
+                "You said the picture is bad on another screen too.".into(),
+                "Resetting the display did not help.".into(),
+            ],
+            verdict: VerdictKind::Workshop,
+            fix: hands(
+                &[
+                    "Copy your important files to another drive or cloud storage now.",
+                    "Tell the service center that the fault also shows on another screen.",
+                ],
+                None,
+            ),
+        });
+    }
+    out
+}
+
+fn storage(case: &Case) -> Vec<Cause> {
+    slow(case)
+        .into_iter()
+        .filter(|c| ["failing-drive", "disk-full"].contains(&c.id))
+        .map(|c| match c.id {
+            "disk-full" => Cause {
+                text: "Your main drive is almost full.".into(),
+                ..c
+            },
+            _ => c,
+        })
+        .collect()
+}
+
+fn printer(case: &Case) -> Vec<Cause> {
+    let p = case.reading(&Check::Printers);
+    let mut out = vec![];
+    if is(p, "service_running", false) {
+        out.push(Cause {
+            id: "print-service",
+            text: "The part of Windows that handles printing is stopped.".into(),
+            evidence: vec!["The printing service is not running.".into()],
+            verdict: VerdictKind::Software,
+            fix: set(
+                Setting::ServiceRunning {
+                    service: Service::Printing,
+                },
+                json!(true),
+                Check::Printers,
+            ),
+        });
+        return out;
+    }
+    let list = p
+        .and_then(|p| p["printers"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    if p.is_some() && list.is_empty() {
+        out.push(Cause {
+            id: "no-printer",
+            text: "Windows doesn't know any printer.".into(),
+            evidence: vec!["The list of printers is empty.".into()],
+            verdict: VerdictKind::Software,
+            fix: hands(
+                &[
+                    "Switch the printer on and connect its cable, or put it on the same Wi-Fi as this PC.",
+                    "Open the printer settings and choose Add device.",
+                ],
+                Some(Place::Printers),
+            ),
+        });
+        return out;
+    }
+    if let Some(x) = list.iter().find(|x| x["waiting"].as_u64().unwrap_or(0) > 0) {
+        out.push(Cause {
+            id: "stuck-prints",
+            text: "Documents are stuck in the print queue.".into(),
+            evidence: vec![format!(
+                "{} documents are waiting for {}.",
+                x["waiting"],
+                x["name"].as_str().unwrap_or("the printer")
+            )],
+            verdict: VerdictKind::Software,
+            fix: Fix::Change {
+                action: Action::RestartService {
+                    service: Service::Printing,
+                },
+                measure: Check::Printers,
+            },
+        });
+    }
+    out.push(Cause {
+        id: "printer-basics",
+        text: "The PC may not reach the printer.".into(),
+        evidence: vec!["Printing works on this PC's side.".into()],
+        verdict: VerdictKind::SimpleHardware,
+        fix: hands(
+            &[
+                "Check that the printer is on, has paper and shows no warning light.",
+                "Push the cable in firmly, or check that the printer is on the same Wi-Fi as this PC.",
+                "Switch the printer off, wait 30 seconds and switch it on again.",
+                "Open the printer settings and check that you picked the right printer.",
+            ],
+            Some(Place::Printers),
+        ),
+    });
+    out
+}
+
+fn bluetooth(case: &Case) -> Vec<Cause> {
+    let b = case.reading(&Check::Bluetooth);
+    let mut out = vec![];
+    if is(b, "radio", false) {
+        out.push(Cause {
+            id: "no-bluetooth",
+            text: "Windows finds no Bluetooth part in this PC.".into(),
+            evidence: vec!["No Bluetooth hardware is listed.".into()],
+            verdict: VerdictKind::Unsure,
+            fix: hands(
+                &[
+                    "Check that airplane mode is off.",
+                    "Shut the PC down fully, wait 30 seconds and start it again.",
+                    "If your PC never had Bluetooth, a small USB Bluetooth adapter adds it.",
+                ],
+                Some(Place::Bluetooth),
+            ),
+        });
+        return out;
+    }
+    if is(b, "service_running", false) {
+        out.push(Cause {
+            id: "bluetooth-service",
+            text: "The Windows Bluetooth service is stopped.".into(),
+            evidence: vec!["The Bluetooth service is not running.".into()],
+            verdict: VerdictKind::Software,
+            fix: set(
+                Setting::ServiceRunning {
+                    service: Service::Bluetooth,
+                },
+                json!(true),
+                Check::Bluetooth,
+            ),
+        });
+    }
+    out.push(Cause {
+        id: "bluetooth-pairing",
+        text: "The connection between the PC and the device may be stuck.".into(),
+        evidence: vec!["The PC's own Bluetooth is there.".into()],
+        verdict: VerdictKind::SimpleHardware,
+        fix: hands(
+            &[
+                "Charge the device and switch it off and on.",
+                "Turn Bluetooth off on your phone, so the device doesn't connect to it instead.",
+                "Open the Bluetooth settings, remove the device, then add it again.",
+            ],
+            Some(Place::Bluetooth),
+        ),
+    });
     out
 }

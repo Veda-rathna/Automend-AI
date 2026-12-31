@@ -24,7 +24,17 @@ export interface Theory {
   evidence_against: string[];
   state: "possible" | "likely" | "confirmed" | "wrong";
 }
+export interface ServiceCard {
+  part: string;
+  part_name: string;
+  brand: string | null;
+  model: string | null;
+  brand_page: string | null;
+  prices: { low: number; high: number; sources: { name: string; date: string; url: string; low: number; high: number }[] } | null;
+  map_words: string;
+}
 export type CaseEvent =
+  | { kind: "service"; card: ServiceCard }
   | { kind: "user" | "say" | "problem" | "sound_test"; text: string }
   | { kind: "checked"; label: string; ok: boolean }
   | { kind: "theory"; theory: string }
@@ -83,5 +93,7 @@ export const api = {
   saveSettings: (connection: Connection | null, key: string) => invoke<boolean>("save_settings", { connection, key }),
   forgetKey: (connection: Connection) => invoke<void>("forget_key", { connection }),
   openPlace: (place: string) => invoke<void>("open_place", { place }),
+  openPage: (url: string) => invoke<void>("open_page", { url }),
+  openMap: (words: string, city: string) => invoke<void>("open_map", { words, city }),
   onCase: (f: (c: Case) => void) => listen<Case>("case", (e) => f(e.payload)),
 };

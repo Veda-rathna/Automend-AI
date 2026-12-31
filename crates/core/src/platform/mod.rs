@@ -57,6 +57,35 @@ impl Pc for OtherPc {
     }
 }
 
+/// Opens a web page in the user's own browser. Callers pass only addresses
+/// that this app wrote itself.
+pub fn browse(url: &str) -> PcResult<()> {
+    if !url.starts_with("https://") {
+        return Err(PcError::Failed("not a web address".into()));
+    }
+    #[cfg(windows)]
+    {
+        windows::browse(url);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let exe = if cfg!(target_os = "macos") {
+            "/usr/bin/open"
+        } else {
+            "xdg-open"
+        };
+        Command::new(exe)
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|_| PcError::Failed("The browser could not be opened.".into()))
+    }
+}
+
 /// Runs work that may block and gives up on stop or timeout.
 pub(crate) fn bounded<T: Send + 'static>(
     stop: &Stop,
@@ -165,6 +194,14 @@ pub(crate) fn common(check: &Check, proxy: Option<String>, stop: &Stop) -> Optio
         }),
         _ => return None,
     })
+}
+
+/// Percent of its first capacity that a battery still holds. Drivers sometimes
+/// report nonsense, and then the answer is "unknown", never a guess.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn wear(design: u64, full: u64) -> Option<u64> {
+    let p = (full * 100).checked_div(design)?;
+    (3..=130).contains(&p).then(|| p.min(100))
 }
 
 pub(crate) fn answers(addr: &str) -> bool {
@@ -287,6 +324,15 @@ mod tests {
             Err(PcError::Stopped)
         );
         assert!(t.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn odd_battery_numbers_are_not_trusted() {
+        assert_eq!(wear(40_000, 20_000), Some(50));
+        assert_eq!(wear(40_000, 41_000), Some(100));
+        assert_eq!(wear(0, 20_000), None);
+        assert_eq!(wear(40_000, 0), None);
+        assert_eq!(wear(4, 40_000), None);
     }
 
     #[test]

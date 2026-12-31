@@ -5,6 +5,7 @@ use crate::action::Action;
 use crate::case::*;
 use crate::gate::Gate;
 use crate::pc::{Check, Pc, PcError, Stop};
+use crate::service::{self, Part};
 use crate::store::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -30,6 +31,8 @@ pub enum Step {
     Verdict {
         verdict: VerdictKind,
         text: String,
+        /// What has to be repaired. Only used when a workshop is needed.
+        part: Option<Part>,
     },
     Propose {
         action: Action,
@@ -226,8 +229,37 @@ impl Engine {
                 self.show(case, Event::Say { text });
                 json!({"ok": true})
             }
-            Step::Verdict { verdict, text } => {
+            Step::Verdict {
+                verdict,
+                text,
+                part,
+            } => {
+                let workshop = verdict == VerdictKind::Workshop;
+                // Nobody is sent to a shop on a hunch.
+                if workshop
+                    && !case
+                        .open_theory()
+                        .is_some_and(|t| !t.evidence_for.is_empty())
+                {
+                    return json!({"error": "Not allowed yet: first record a theory with evidence that a part has failed."});
+                }
                 self.show(case, Event::Verdict { verdict, text });
+                if workshop || verdict == VerdictKind::Danger {
+                    // A dangerous PC should be off, so it is not checked.
+                    if workshop && !case.has_tried(&Check::SystemInfo) {
+                        let _ = self.take_reading(case, &Check::SystemInfo, stop);
+                    }
+                    let card = service::card(
+                        part.unwrap_or(Part::Unknown),
+                        case.reading(&Check::SystemInfo),
+                    );
+                    self.show(
+                        case,
+                        Event::Service {
+                            card: Box::new(card),
+                        },
+                    );
+                }
                 json!({"ok": true})
             }
             Step::Propose {
@@ -647,6 +679,16 @@ pub fn plain_reading(check: &Check, v: &Value) -> Vec<String> {
                 .count();
             vec![format!("{n} apps open at sign-in")]
         }
+        Check::Printers => vec![yes(
+            &v["service_running"],
+            "Printing service running",
+            "Printing service stopped",
+        )],
+        Check::Bluetooth => vec![yes(
+            &v["service_running"],
+            "Bluetooth service running",
+            "Bluetooth service stopped",
+        )],
         _ => vec![],
     }
 }

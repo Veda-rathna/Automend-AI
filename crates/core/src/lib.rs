@@ -13,6 +13,7 @@ pub mod pc;
 pub mod platform;
 pub mod playbooks;
 pub mod redact;
+pub mod service;
 pub mod sim;
 pub mod store;
 

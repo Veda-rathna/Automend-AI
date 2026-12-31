@@ -1,6 +1,6 @@
-import { ArrowUp, Check, ChevronRight, FlaskConical, ShieldAlert, Square, Undo2 } from "lucide-react";
+import { ArrowUp, Check, ChevronRight, FlaskConical, MapPin, ShieldAlert, Square, Undo2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { api, type Case, type CaseEvent, type Info, type Theory, type Verdict } from "./api";
+import { api, type Case, type CaseEvent, type Info, type ServiceCard, type Theory, type Verdict } from "./api";
 import { Text } from "./Text";
 
 const VERDICTS: Record<Verdict, string> = {
@@ -14,7 +14,7 @@ const STRONG = {
   set: "This is a system setting. I save the current one first. Say no if someone else manages this computer.",
   other: "Other apps use this part of the system. Say no if someone else manages this computer.",
 };
-const EXAMPLES = ["My internet is not working", "There is no sound", "My PC is very slow"];
+const EXAMPLES = ["My internet is not working", "There is no sound", "My PC is very slow", "My battery drains fast", "My printer does not print"];
 
 type Guard = (work: Promise<unknown>) => Promise<void>;
 interface Props {
@@ -193,6 +193,8 @@ function Item({ e, c, guard, asking }: { e: CaseEvent; c: Case; guard: Guard; as
     }
     case "verdict":
       return e.verdict === "software" ? null : <p className={`verdict ${e.verdict}`}><b>{VERDICTS[e.verdict]}</b>{e.text}</p>;
+    case "service":
+      return <Service card={e.card} guard={guard} />;
     case "sound_test":
       return c.waiting === "sound_test" && c.events.at(-1) === e ? (
         <div className="ask">
@@ -235,6 +237,46 @@ function Item({ e, c, guard, asking }: { e: CaseEvent; c: Case; guard: Guard; as
         </div>
       );
   }
+}
+
+const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+
+function Service({ card, guard }: { card: ServiceCard; guard: Guard }) {
+  const [city, setCity] = useState(() => localStorage.getItem("city") ?? "");
+  const { prices } = card;
+  const known = card.part !== "unknown";
+  return (
+    <div className="ask service">
+      <h3>{known ? `Getting the ${card.part_name} repaired` : "Getting it repaired"}</h3>
+      {prices ? (
+        <div>
+          <p className="price">{rupees(prices.low)} to {rupees(prices.high)}</p>
+          <p className="hint left">What repair shops in India list for ordinary laptops. This is not a quote. MacBooks, touch screens and gaming laptops cost more, and brand centers often do too.</p>
+          <Fold title="Where these prices come from">
+            <ul>
+              {prices.sources.map((s) => (
+                <li key={s.url}><button className="link" onClick={() => guard(api.openPage(s.url))}>{s.name}</button>, {s.date}: {rupees(s.low)} to {rupees(s.high)}</li>
+              ))}
+            </ul>
+          </Fold>
+        </div>
+      ) : (
+        <p>I have no price that I can back up for this. Ask for a written price before you agree.</p>
+      )}
+      <ol>
+        <li>Find your bill and check the warranty first. Under warranty the repair can be free, and another shop may end it.</li>
+        <li>{card.brand && card.brand_page
+          ? <>Look at the official {card.brand} service page{card.model && ` for your ${card.model}`}. <button className="link" onClick={() => guard(api.openPage(card.brand_page!))}>Open it</button></>
+          : "Look for the service page of your PC's brand."}</li>
+        <li>Or see what is near you:</li>
+      </ol>
+      <form className="near" onSubmit={(e) => { e.preventDefault(); localStorage.setItem("city", city.trim()); void guard(api.openMap(card.map_words, city)); }}>
+        <input aria-label="Your city or area" placeholder="Your city or area" value={city} onChange={(e) => setCity(e.target.value)} />
+        <button className="primary" disabled={!city.trim()}><MapPin />Show on the map</button>
+      </form>
+      <p className="hint left">The map opens in your browser. Google sees the city you type.</p>
+    </div>
+  );
 }
 
 function TheoryView({ t }: { t: Theory }) {

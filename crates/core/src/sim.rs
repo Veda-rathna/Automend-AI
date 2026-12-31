@@ -18,6 +18,9 @@ pub enum Fault {
     /// The example from the project brief.
     RearSpeakers,
     FailingDrive,
+    WornBattery,
+    Crashes,
+    PrintingStopped,
 }
 
 pub struct SimPc {
@@ -59,8 +62,15 @@ impl SimPc {
             },
             dns,
         );
-        for service in [Service::Audio, Service::Wifi, Service::Dhcp] {
-            pc.poke(&Setting::ServiceRunning { service }, json!(true));
+        for service in [
+            Service::Audio,
+            Service::Wifi,
+            Service::Dhcp,
+            Service::Printing,
+            Service::Bluetooth,
+        ] {
+            let on = service != Service::Printing || fault != Fault::PrintingStopped;
+            pc.poke(&Setting::ServiceRunning { service }, json!(on));
         }
         pc.poke(&Setting::OutputMuted, json!(fault == Fault::Muted));
         pc.poke(&Setting::OutputVolume, json!(60));
@@ -152,7 +162,7 @@ impl Pc for SimPc {
         }
         Ok(match check {
             Check::SystemInfo => {
-                json!({"model": "Practice PC", "os": "Windows 11", "memory_gb": 8})
+                json!({"maker": "HP", "model": "Practice laptop", "laptop": true, "os": "Windows 11", "memory_gb": 8})
             }
             Check::Internet => self.internet(),
             Check::Proxy => {
@@ -187,6 +197,28 @@ impl Pc for SimPc {
             Check::DiskHealth => {
                 json!({"drives": [{"name": "Practice SSD 512GB", "health": if self.fault == Fault::FailingDrive { "Warning" } else { "Healthy" }}]})
             }
+            Check::Battery => {
+                let full = if self.fault == Fault::WornBattery {
+                    18_000
+                } else {
+                    39_000
+                };
+                json!({"present": true, "design": 41_000, "full": full, "health_percent": full * 100 / 41_000,
+                    "charge_percent": 64, "plugged_in": false, "charging": false})
+            }
+            Check::HardwareErrors => {
+                let n = if self.fault == Fault::Crashes { 4 } else { 0 };
+                json!({"days": 30, "hardware_faults": n, "crashes": n, "power_losses": 0})
+            }
+            Check::ProblemDevices => json!({"devices": []}),
+            Check::Printers => json!({
+                "service_running": self.on(&Setting::ServiceRunning { service: Service::Printing }),
+                "printers": [{"name": "Practice Printer", "default": true, "offline": false, "waiting": 1}],
+            }),
+            Check::Bluetooth => json!({
+                "service_running": self.on(&Setting::ServiceRunning { service: Service::Bluetooth }),
+                "radio": true, "radio_ok": true,
+            }),
             Check::RecentUpdates => json!({"updates": []}),
             Check::SystemErrors => json!({"errors": [{"text": *self.log_text.lock().unwrap()}]}),
         })

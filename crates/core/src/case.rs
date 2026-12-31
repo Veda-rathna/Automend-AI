@@ -2,6 +2,7 @@
 
 use crate::gate::Proposal;
 use crate::pc::Check;
+use crate::service::ServiceCard;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -88,6 +89,7 @@ pub enum Place {
     Updates,
     Bluetooth,
     Printers,
+    Battery,
 }
 
 /// What the chat shows, in order.
@@ -110,6 +112,10 @@ pub enum Event {
     Verdict {
         verdict: VerdictKind,
         text: String,
+    },
+    /// Where to take the PC and what it may cost.
+    Service {
+        card: Box<ServiceCard>,
     },
     SoundTest {
         text: String,

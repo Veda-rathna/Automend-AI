@@ -122,6 +122,13 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .ask dd { overflow-wrap: anywhere; white-space: pre-wrap; }
 .warn { display: flex; gap: .6rem; font-size: .92rem; color: var(--warn) !important; }
 .warn svg { margin-top: .15rem; }
+.service .price { font-size: 1.5rem; font-weight: 600; letter-spacing: -.02em; }
+.service ol { padding-left: 1.3rem; display: grid; gap: .35rem; }
+.service .fold { margin-top: .4rem; }
+.hint.left { text-align: left; }
+.near { display: flex; gap: .5rem; }
+.near button { display: inline-flex; align-items: center; gap: .45rem; white-space: nowrap; }
+.near svg { width: 1rem; height: 1rem; }
 .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
 .options { display: grid; gap: .4rem; }
 .options button { text-align: left; padding: .6rem .9rem; border-radius: 10px; }

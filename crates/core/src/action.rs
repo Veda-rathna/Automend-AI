@@ -12,6 +12,8 @@ pub enum Service {
     Audio,
     Wifi,
     Dhcp,
+    Printing,
+    Bluetooth,
 }
 
 impl Service {
@@ -20,6 +22,8 @@ impl Service {
             Service::Audio => "Audiosrv",
             Service::Wifi => "WlanSvc",
             Service::Dhcp => "Dhcp",
+            Service::Printing => "Spooler",
+            Service::Bluetooth => "bthserv",
         }
     }
     pub fn plain(self) -> &'static str {
@@ -27,6 +31,8 @@ impl Service {
             Service::Audio => "Windows sound service",
             Service::Wifi => "Windows Wi-Fi service",
             Service::Dhcp => "Windows network address service",
+            Service::Printing => "Windows printing service",
+            Service::Bluetooth => "Windows Bluetooth service",
         }
     }
 }
@@ -287,7 +293,9 @@ impl Action {
                 format!("Restart service {}", service.windows_name()),
                 match service {
                     Service::Audio => "Sound stops for a few seconds. Some apps may need reopening to play sound again.",
-                    _ => "Your connection drops for a few seconds.",
+                    Service::Printing => "Printing pauses for a few seconds. Documents that are waiting may print again.",
+                    Service::Bluetooth => "Bluetooth devices disconnect for a few seconds.",
+                    Service::Wifi | Service::Dhcp => "Your connection drops for a few seconds.",
                 },
             ),
             Action::ClearDnsCache => (
@@ -311,7 +319,7 @@ impl Action {
                     Setting::ServiceRunning { service } => (
                         format!("{} the {}", if on { "Start" } else { "Stop" }, service.plain()),
                         format!("{} service {}", if on { "Start" } else { "Stop" }, service.windows_name()),
-                        if on { "None expected." } else { "Features that depend on this service stop working." },
+                        if on { "Nothing." } else { "Features that depend on this service stop working." },
                     ),
                     Setting::StartupApp { name } => (
                         format!("{} {name} opening when you sign in", if on { "Allow" } else { "Stop" }),
@@ -374,7 +382,7 @@ pub fn action_schema() -> Value {
         "properties": {
             "type": {"type": "string", "enum": ["set", "restart_service", "clear_dns_cache"]},
             "setting": {"type": "string", "enum": ["system_proxy", "dns_servers", "service_running", "startup_app", "output_muted", "output_volume", "power_plan", "equalizer_config"]},
-            "service": {"type": "string", "enum": ["audio", "wifi", "dhcp"]},
+            "service": {"type": "string", "enum": ["audio", "wifi", "dhcp", "printing", "bluetooth"]},
             "adapter": {"type": "string"},
             "name": {"type": "string"},
             "value": {"description": "New value, only for type set"}

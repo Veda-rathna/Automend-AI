@@ -4,7 +4,7 @@
 //! environment variables, so a strange adapter or app name can never become
 //! part of a command.
 
-use super::{answers, bounded, common, run};
+use super::{answers, bounded, common, run, wear};
 use crate::action::*;
 use crate::gate::Permit;
 use crate::pc::*;
@@ -108,6 +108,58 @@ const STARTUP: &str = "$run='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion
       $b=if($s){$s.GetValue($_)}else{$null}; \
       @{name=$_; enabled=(-not $b -or ($b[0] % 2 -eq 0))} }}); \
     ConvertTo-Json -Compress -InputObject $a";
+
+/// Windows' own battery report. It works without administrator rights, unlike
+/// some of the driver values it is made from.
+const BATTERY: &str = "$b=@(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)[0]; \
+    if(-not $b){'{}'; return}; $f=[IO.Path]::GetTempFileName(); try { \
+      & \"$PSHOME\\..\\..\\powercfg.exe\" /batteryreport /xml /output $f | Out-Null; \
+      if($LASTEXITCODE -ne 0){throw 'no battery report'}; \
+      $x=[xml](Get-Content -LiteralPath $f -Raw); \
+      $r=@($x.BatteryReport.Batteries.Battery | Where-Object {$_} | ForEach-Object { \
+        @{design=[string]$_.DesignCapacity; full=[string]$_.FullChargeCapacity; cycles=[string]$_.CycleCount} }) \
+    } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }; \
+    $s=@(Get-CimInstance -Namespace root/wmi BatteryStatus -ErrorAction SilentlyContinue)[0]; \
+    @{packs=$r; charge=$b.EstimatedChargeRemaining; plugged=$s.PowerOnline; charging=$s.Charging} | ConvertTo-Json -Compress -Depth 4";
+
+/// Only faults that stopped the PC are counted. Windows also logs small ones
+/// that it corrected, and many healthy PCs have those.
+const FAULTS: &str = "$t=(Get-Date).AddDays(-30); \
+    $c={param($p,$i) try{@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName=$p;Id=$i;StartTime=$t} -MaxEvents 50 -ErrorAction SilentlyContinue).Count}catch{0}}; \
+    @{days=30; hardware_faults=(& $c 'Microsoft-Windows-WHEA-Logger' @(18,20)); \
+      crashes=(& $c 'Microsoft-Windows-WER-SystemErrorReporting' @(1001)); \
+      power_losses=(& $c 'Microsoft-Windows-Kernel-Power' @(41))} | ConvertTo-Json -Compress";
+
+const PROBLEMS: &str = "ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode<>0' | \
+    Select-Object -First 15 | ForEach-Object { @{name=[string]$_.Name; kind=[string]$_.PNPClass; code=[int]$_.ConfigManagerErrorCode} })";
+
+const PRINTERS: &str = "ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Printer | ForEach-Object { $n=$_.Name; \
+    @{name=$n; default=$_.Default; offline=$_.WorkOffline; \
+      waiting=@(Get-CimInstance Win32_PrintJob | Where-Object {$_.Name.StartsWith($n+',')}).Count} })";
+
+const BLUETOOTH: &str = "$r=@(Get-CimInstance Win32_PnPEntity -Filter \"PNPClass='Bluetooth'\" | Where-Object {$_.PNPDeviceID -match '^(USB|PCI|ACPI)'}); \
+    @{radio=($r.Count -gt 0); radio_ok=(@($r | Where-Object {$_.ConfigManagerErrorCode -eq 0}).Count -gt 0)} | ConvertTo-Json -Compress";
+
+/// Adds up the packs, and leaves the wear out when the numbers make no sense.
+fn battery(v: Value) -> Value {
+    let packs = list(v["packs"].clone());
+    let sum = |k: &str| -> Option<u64> {
+        packs
+            .iter()
+            .map(|p| p[k].as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+            .sum()
+    };
+    let (design, full) = (sum("design").unwrap_or(0), sum("full").unwrap_or(0));
+    json!({
+        "present": !packs.is_empty(),
+        "design": design,
+        "full": full,
+        "health_percent": wear(design, full),
+        "charge_percent": v["charge"],
+        "plugged_in": v["plugged"],
+        "charging": v["charging"],
+    })
+}
 
 fn proxy(stop: &Stop) -> PcResult<Value> {
     ps_json(PROXY, &[], stop)
@@ -352,9 +404,15 @@ impl Pc for WindowsPc {
             }
             Check::SystemInfo => {
                 let mut v = common(check, None, stop).expect("common check")?;
-                if let Ok(m) = ps_json("Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model | ConvertTo-Json -Compress", &[], stop) {
+                if let Ok(m) = ps_json("Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model,PCSystemType | ConvertTo-Json -Compress", &[], stop) {
                     v["maker"] = m["Manufacturer"].clone();
                     v["model"] = m["Model"].clone();
+                    // 1 is a desktop, 2 is a laptop. The rest are rare.
+                    v["laptop"] = match m["PCSystemType"].as_u64() {
+                        Some(2) => json!(true),
+                        Some(1) => json!(false),
+                        _ => Value::Null,
+                    };
                 }
                 return Ok(v);
             }
@@ -435,6 +493,21 @@ impl Pc for WindowsPc {
                     "ConvertTo-Json -Compress -InputObject @(Get-WinEvent -FilterHashtable @{LogName='System';Level=1,2;StartTime=(Get-Date).AddDays(-2)} -MaxEvents 15 -ErrorAction SilentlyContinue | ForEach-Object { $m=[string]$_.Message; @{date=$_.TimeCreated.ToString('yyyy-MM-dd HH:mm'); from=$_.ProviderName; text=$m.Substring(0,[math]::Min(200,$m.Length))} })",
                     &[], stop)?);
                 json!({ "errors": d })
+            }
+            Check::Battery => battery(ps_json(BATTERY, &[], stop)?),
+            Check::HardwareErrors => ps_json(FAULTS, &[], stop)?,
+            Check::ProblemDevices => json!({
+                "devices": list(ps_json(PROBLEMS, &[], stop)?),
+            }),
+            Check::Printers => json!({
+                "service_running": service_running(Service::Printing, stop)?,
+                // Windows cannot list printers while the service is stopped.
+                "printers": ps_json(PRINTERS, &[], stop).map(list).unwrap_or_default(),
+            }),
+            Check::Bluetooth => {
+                let mut v = ps_json(BLUETOOTH, &[], stop)?;
+                v["service_running"] = json!(service_running(Service::Bluetooth, stop).ok());
+                v
             }
             Check::Internet | Check::Performance | Check::SystemInfo => {
                 unreachable!("handled above")
@@ -673,7 +746,7 @@ pub fn elevated_main() -> Option<i32> {
 
 pub fn open(place: crate::case::Place) {
     use crate::case::Place::*;
-    let page = HSTRING::from(match place {
+    shell_open(match place {
         Sound => "ms-settings:sound",
         Network => "ms-settings:network-status",
         Storage => "ms-settings:storagesense",
@@ -681,8 +754,17 @@ pub fn open(place: crate::case::Place) {
         Updates => "ms-settings:windowsupdate",
         Bluetooth => "ms-settings:bluetooth",
         Printers => "ms-settings:printers",
+        Battery => "ms-settings:batterysaver",
     });
-    // SAFETY: a fixed settings link, no parameters.
+}
+
+pub fn browse(url: &str) {
+    shell_open(url)
+}
+
+fn shell_open(link: &str) {
+    let page = HSTRING::from(link);
+    // SAFETY: a link that the app wrote itself, no parameters.
     unsafe {
         ShellExecuteW(
             None,
