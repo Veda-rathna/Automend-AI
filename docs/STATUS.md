@@ -4,7 +4,7 @@ Update this file at the end of every session. Last update: 31 December 2026.
 
 **Branch:** start new work from `main`, on a new branch. The desktop app came in with [pull request 5](https://github.com/Veda-rathna/Automend-AI/pull/5). The old web app is in the history at commit `f0e070d`.
 
-**Stage:** stages 1 to 4 are built, and the fixes of stage 5. A public release, signing and updates are open.
+**Stage:** stages 1 to 4 are built, and the fixes of stage 5. The first public release is v0.1.0 (early version). Signing and updates are open.
 
 ## Done
 
@@ -19,6 +19,7 @@ Update this file at the end of every session. Last update: 31 December 2026.
 - AI connections: Ollama, LM Studio, OpenAI, Claude, Gemini, compatible services
 - Window redesigned to feel like the Claude desktop app, dark by default, light optional
 - CI for Windows, macOS and Linux with installers as downloads
+- The README's download buttons point to the v0.1.0 release. For a new release, keep the same file names and change the version in those links
 
 ## Not tested yet
 
@@ -34,7 +35,7 @@ Update this file at the end of every session. Last update: 31 December 2026.
 
 1. Let the owner try the Windows installer, starting with the practice PC, and fix what they find
 2. Try ChatGPT sign-in with a real account
-3. Rest of stage 5 in [PLAN.md](PLAN.md): signed installers, a public release and updates. Signing costs money, so ask the owner
+3. Rest of stage 5 in [PLAN.md](PLAN.md): signed installers and updates. Signing costs money, so ask the owner
 4. Stage 6, the phone app, needs its own plan
 
 Prices in `service.rs` and `upgrade.rs` are from 2026. Refresh them with their sources every few months.
