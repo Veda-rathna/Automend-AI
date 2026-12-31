@@ -22,7 +22,20 @@ export function Parts({ guard }: { guard: (work: Promise<unknown>) => Promise<vo
 
   if (saved) return <KeyPage saved={saved} guard={guard} done={() => setSaved(null)} />;
   if (report) return <ReportPage r={report} example={example} back={() => setReport(null)} />;
-  if (!status) return null;
+  if (!status) {
+    return (
+      <section className="page">
+        <div>
+          <h1>Parts check</h1>
+          <p>Make a record of the parts inside your PC before a repair. Afterwards AutoMend tells you which ones are still the same.</p>
+          <h2>Before the repair</h2>
+          <div className="card skeleton-card" aria-busy="true" aria-label="Loading parts status" />
+          <h2>After the repair</h2>
+          <div className="card skeleton-card" aria-hidden />
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="page">
       <div>

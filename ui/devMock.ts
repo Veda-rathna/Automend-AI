@@ -1,7 +1,7 @@
 // Dev-only browser stand-in for Tauri IPC. Never loaded in production builds.
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { Case, Change, Connection, Specs } from "./api";
+import type { Case, CaseEvent, Change, Connection, Specs } from "./api";
 
 const DEMO_SPECS: Specs = {
   laptop: true,
@@ -16,107 +16,286 @@ const DEMO_SPECS: Specs = {
   battery_percent: 58,
 };
 
-function makeInternetCase(id: string, text: string): Case {
-  return {
-    id,
-    created: Date.now(),
-    title: text.length > 60 ? `${text.slice(0, 57)}...` : text,
-    stage: "approve",
-    waiting: "approval",
-    outcome: null,
-    theories: [
-      {
-        id: "dead-proxy",
-        text: "A proxy setting is turned on, and that proxy server does not answer.",
-        evidence_for: [
-          "Proxy is enabled (10.0.0.50:8080)",
-          "The proxy server did not answer",
-          "Internet itself is reachable, only web browsing is blocked",
-        ],
-        evidence_against: [],
-        state: "likely",
-      },
-    ],
-    events: [
-      { kind: "user", text },
-      { kind: "checked", label: "Testing the internet connection", ok: true },
-      { kind: "checked", label: "Checking the proxy setting", ok: true },
-      { kind: "theory", theory: "dead-proxy" },
-      {
-        kind: "proposal",
-        proposal: {
-          id: `prop-${id}`,
-          action: { type: "set" },
-          card: {
-            title: "Turn off the system proxy",
-            exact: "Set SystemProxy to false (was true)",
-            before: "On (10.0.0.50:8080)",
-            after: "Off",
-            side_effects: "Web apps will connect directly instead of through the dead proxy.",
-            undo: "Turns the proxy setting back on.",
-            risk: "strong",
-            admin_reason: null,
-          },
-          fingerprint: `fp-${id}`,
-        },
-        why: "The proxy server at 10.0.0.50:8080 is not answering, which blocks web pages.",
-        workaround: false,
-        answer: null,
-      },
-    ],
-    sent: [],
+interface Scenario {
+  checks: { label: string; ok: boolean }[];
+  end: (id: string) => {
+    stage: Case["stage"];
+    waiting: Case["waiting"];
+    theories: Case["theories"];
+    events: CaseEvent[];
+    measured?: { label: string; before: string[]; after: string[] };
   };
 }
 
-function makeSimpleCase(id: string, text: string): Case {
+function scenarioFor(text: string): Scenario {
   const lower = text.toLowerCase();
   if (lower.includes("sound") || lower.includes("audio")) {
     return {
-      id,
-      created: Date.now(),
-      title: text,
+      checks: [
+        { label: "Checking the sound output", ok: true },
+        { label: "Checking speaker levels", ok: true },
+      ],
+      end: (id) => ({
+        stage: "approve",
+        waiting: "approval",
+        theories: [
+          {
+            id: "muted",
+            text: "Your sound output is muted.",
+            evidence_for: ["Speakers are muted", "Volume is set to 60%"],
+            evidence_against: [],
+            state: "likely",
+          },
+        ],
+        events: [
+          { kind: "theory", theory: "muted" },
+          {
+            kind: "proposal",
+            proposal: {
+              id: `prop-${id}`,
+              action: { type: "set" },
+              card: {
+                title: "Turn off mute",
+                exact: "Set OutputMuted to false (was true)",
+                before: "Muted",
+                after: "Not muted",
+                side_effects: "Sound will play at the current volume (60%).",
+                undo: "Mutes the speakers again.",
+                risk: "normal",
+                admin_reason: null,
+              },
+              fingerprint: `fp-${id}`,
+            },
+            why: "The speakers are muted right now.",
+            workaround: false,
+            answer: null,
+          },
+        ],
+        measured: {
+          label: "Checking the sound output",
+          before: ["Muted", "Volume 60%"],
+          after: ["Not muted", "Volume 60%"],
+        },
+      }),
+    };
+  }
+
+  if (lower.includes("slow") || lower.includes("storage")) {
+    return {
+      checks: [
+        { label: "Measuring processor, memory and storage use", ok: true },
+        { label: "Checking the health of your drives", ok: true },
+        { label: "Looking at your PC model and system", ok: true },
+      ],
+      end: () => ({
+        stage: "verify",
+        waiting: "confirmation",
+        theories: [
+          {
+            id: "drive-warning",
+            text: "Your storage drive is reporting a health warning.",
+            evidence_for: ["Drive reported status: Warning", "Processor and memory look normal"],
+            evidence_against: [],
+            state: "likely",
+          },
+        ],
+        events: [
+          { kind: "theory", theory: "drive-warning" },
+          {
+            kind: "verdict",
+            verdict: "workshop",
+            text: "Your storage drive shows early signs of failure. Back up your important files first, then have it checked or replaced.",
+          },
+          {
+            kind: "service",
+            card: {
+              part: "drive",
+              part_name: "storage drive",
+              brand: "HP",
+              model: "Practice laptop",
+              brand_page: "https://support.hp.com/in-en/help/service-center",
+              prices: {
+                low: 2000,
+                high: 8000,
+                sources: [
+                  { name: "24 Bit System, India", date: "August 2026", url: "https://www.24bitsystem.com/laptop-repair-cost-comparison-india-2026", low: 2000, high: 7000 },
+                  { name: "Laptop Repair Hub, Hyderabad", date: "December 2026", url: "https://laptoprepairhub.in/hyderabad-laptop-repair-cost-guide-2026/", low: 2000, high: 8000 },
+                ],
+              },
+              map_words: "HP authorized service center",
+            },
+          },
+          {
+            kind: "guide",
+            text: "Before handing the PC in, protect your files and record your parts.",
+            steps: ["Copy important photos and documents to a USB drive or cloud storage.", "Save a Parts check record before visiting the shop."],
+            open: null,
+          },
+        ],
+      }),
+    };
+  }
+
+  if (lower.includes("battery") || lower.includes("drain")) {
+    return {
+      checks: [
+        { label: "Measuring how worn the battery is", ok: true },
+        { label: "Looking at your PC model and system", ok: true },
+      ],
+      end: () => ({
+        stage: "verify",
+        waiting: "confirmation",
+        theories: [
+          {
+            id: "worn-battery",
+            text: "Your battery can hold less than half of its original charge.",
+            evidence_for: ["Full charge capacity is 18,000 mWh vs 41,000 mWh when new (43%)"],
+            evidence_against: [],
+            state: "likely",
+          },
+        ],
+        events: [
+          { kind: "theory", theory: "worn-battery" },
+          {
+            kind: "verdict",
+            verdict: "workshop",
+            text: "The battery is heavily worn out. Software settings cannot bring back lost capacity.",
+          },
+          {
+            kind: "service",
+            card: {
+              part: "battery",
+              part_name: "battery",
+              brand: "HP",
+              model: "Practice laptop",
+              brand_page: "https://support.hp.com/in-en/help/service-center",
+              prices: {
+                low: 800,
+                high: 5000,
+                sources: [
+                  { name: "24 Bit System, India", date: "August 2026", url: "https://www.24bitsystem.com/laptop-repair-cost-comparison-india-2026", low: 1500, high: 5000 },
+                  { name: "CNC System, Delhi", date: "December 2026", url: "https://www.cnc-system.com/blog/laptop-repair-cost-delhi/", low: 799, high: 5000 },
+                ],
+              },
+              map_words: "HP authorized service center",
+            },
+          },
+          {
+            kind: "guide",
+            text: "Check warranty and keep your bill handy.",
+            steps: ["Check if your laptop is still under warranty.", "Make a Parts check record before handing it over."],
+            open: "battery",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (lower.includes("printer") || lower.includes("print")) {
+    return {
+      checks: [
+        { label: "Checking your printers", ok: true },
+        { label: "Reading recent system errors", ok: false },
+      ],
+      end: (id) => ({
+        stage: "approve",
+        waiting: "approval",
+        theories: [
+          {
+            id: "printing-stopped",
+            text: "The printing service is stopped.",
+            evidence_for: ["Printing service is not running", "1 document is waiting in the queue"],
+            evidence_against: [],
+            state: "likely",
+          },
+        ],
+        events: [
+          { kind: "theory", theory: "printing-stopped" },
+          {
+            kind: "proposal",
+            proposal: {
+              id: `prop-${id}`,
+              action: { type: "set" },
+              card: {
+                title: "Start the printing service",
+                exact: "Set ServiceRunning(Printing) to true (was false)",
+                before: "Stopped",
+                after: "Running",
+                side_effects: "Documents waiting in the queue may start printing right away.",
+                undo: "Stops the printing service again.",
+                risk: "strong",
+                admin_reason: "Starting a system service requires administrator permission.",
+              },
+              fingerprint: `fp-${id}`,
+            },
+            why: "Your printer cannot receive jobs while the printing service is stopped.",
+            workaround: false,
+            answer: null,
+          },
+        ],
+        measured: {
+          label: "Checking your printers",
+          before: ["Printing service stopped"],
+          after: ["Printing service running"],
+        },
+      }),
+    };
+  }
+
+  // Default: internet dead proxy scenario.
+  return {
+    checks: [
+      { label: "Testing the internet connection", ok: true },
+      { label: "Checking the proxy setting", ok: true },
+      { label: "Checking the address lookup (DNS)", ok: true },
+    ],
+    end: (id) => ({
       stage: "approve",
       waiting: "approval",
-      outcome: null,
       theories: [
         {
-          id: "muted",
-          text: "Your sound output is muted.",
-          evidence_for: ["Speakers are muted", "Volume is set to 60%"],
+          id: "dead-proxy",
+          text: "A proxy setting is turned on, and that proxy server does not answer.",
+          evidence_for: [
+            "Proxy is enabled (10.0.0.50:8080)",
+            "The proxy server did not answer",
+            "Internet itself is reachable, only web browsing is blocked",
+          ],
           evidence_against: [],
           state: "likely",
         },
       ],
       events: [
-        { kind: "user", text },
-        { kind: "checked", label: "Checking the sound output", ok: true },
-        { kind: "theory", theory: "muted" },
+        { kind: "theory", theory: "dead-proxy" },
         {
           kind: "proposal",
           proposal: {
             id: `prop-${id}`,
             action: { type: "set" },
             card: {
-              title: "Turn off mute",
-              exact: "Set OutputMuted to false (was true)",
-              before: "Muted",
-              after: "Not muted",
-              side_effects: "Sound will play at the current volume (60%).",
-              undo: "Mutes the speakers again.",
-              risk: "normal",
+              title: "Turn off the system proxy",
+              exact: "Set SystemProxy to false (was true)",
+              before: "On (10.0.0.50:8080)",
+              after: "Off",
+              side_effects: "Web apps will connect directly instead of through the dead proxy.",
+              undo: "Turns the proxy setting back on.",
+              risk: "strong",
               admin_reason: null,
             },
             fingerprint: `fp-${id}`,
           },
-          why: "The speakers are muted right now.",
+          why: "The proxy server at 10.0.0.50:8080 is not answering, which blocks web pages.",
           workaround: false,
           answer: null,
         },
       ],
-      sent: [],
-    };
-  }
-  return makeInternetCase(id, text);
+      measured: {
+        label: "Testing the internet connection",
+        before: ["Internet reachable", "Website names found", "Websites do not open"],
+        after: ["Internet reachable", "Website names found", "Websites open"],
+      },
+    }),
+  };
 }
 
 export function setupDevMock() {
@@ -140,13 +319,45 @@ export function setupDevMock() {
   };
   const cases: Case[] = [];
   const changes: Change[] = [];
-  const timers = new Set<number>();
+  const measuredMap = new Map<string, { label: string; before: string[]; after: string[] }>();
+  const timers = new Map<string, number[]>();
+
+  const clearTimers = (id: string) => {
+    const list = timers.get(id) ?? [];
+    for (const t of list) window.clearTimeout(t);
+    timers.delete(id);
+  };
 
   const pushCase = (c: Case) => {
     const idx = cases.findIndex((x) => x.id === c.id);
     if (idx < 0) cases.unshift(c);
     else cases[idx] = c;
     void emit("case", structuredClone(c));
+  };
+
+  const scheduleScenario = (c: Case, text: string) => {
+    clearTimers(c.id);
+    const sc = scenarioFor(text);
+    const list: number[] = [];
+    sc.checks.forEach((chk, i) => {
+      const t = window.setTimeout(() => {
+        c.events.push({ kind: "checked", label: chk.label, ok: chk.ok });
+        pushCase(c);
+      }, 280 * (i + 1));
+      list.push(t);
+    });
+    const endTimer = window.setTimeout(() => {
+      timers.delete(c.id);
+      const done = sc.end(c.id);
+      c.stage = done.stage;
+      c.waiting = done.waiting;
+      c.theories = done.theories;
+      c.events.push(...done.events);
+      if (done.measured) measuredMap.set(c.id, done.measured);
+      pushCase(c);
+    }, 280 * (sc.checks.length + 1) + 180);
+    list.push(endTimer);
+    timers.set(c.id, list);
   };
 
   mockIPC(
@@ -240,6 +451,8 @@ export function setupDevMock() {
           return { was_active, told_openai: true };
         }
         case "open_page":
+        case "open_place":
+        case "open_map":
           return null;
         case "start_case": {
           const id = `demo-${nextId++}`;
@@ -257,12 +470,22 @@ export function setupDevMock() {
             sent: [],
           };
           cases.unshift(started);
-          const timer = window.setTimeout(() => {
-            timers.delete(timer);
-            pushCase(makeSimpleCase(id, text));
-          }, 300);
-          timers.add(timer);
+          scheduleScenario(started, text);
           return structuredClone(started);
+        }
+        case "send_message": {
+          const c = cases.find((x) => x.id === String(args.id ?? ""));
+          if (!c) return null;
+          const text = String(args.text ?? "").trim();
+          c.events.push({ kind: "user", text });
+          if (c.waiting === "approval") {
+            c.events.push({ kind: "say", text: "Please use the buttons on the card above to say yes or no." });
+          } else {
+            c.waiting = "answer";
+            c.events.push({ kind: "say", text: "Thanks for the extra detail. Let me know if you want me to check again." });
+          }
+          pushCase(c);
+          return null;
         }
         case "approve": {
           const id = String(args.id ?? "");
@@ -289,11 +512,7 @@ export function setupDevMock() {
             title: prop.proposal.card.title,
             before: prop.proposal.card.before,
             after: prop.proposal.card.after,
-            measured: {
-              label: "Testing the internet connection",
-              before: ["Internet reachable", "Website names found", "Websites do not open"],
-              after: ["Internet reachable", "Website names found", "Websites open"],
-            },
+            measured: measuredMap.get(c.id) ?? null,
           });
           pushCase(c);
           return null;
@@ -304,7 +523,7 @@ export function setupDevMock() {
           const prop = [...c.events].reverse().find((e) => e.kind === "proposal" && e.answer === null);
           if (prop && prop.kind === "proposal") prop.answer = false;
           c.waiting = "answer";
-          c.events.push({ kind: "say", text: "Okay, I did not make that change." });
+          c.events.push({ kind: "say", text: "Okay, I did not make that change. Nothing on your PC was touched." });
           pushCase(c);
           return null;
         }
@@ -312,32 +531,59 @@ export function setupDevMock() {
           const c = cases.find((x) => x.id === String(args.id ?? ""));
           if (!c) return null;
           if (args.reply === "works") {
+            const activeChanges = changes.filter((x) => x.case_id === c.id && x.state === "applied");
+            const summary = activeChanges.length
+              ? [
+                  ...activeChanges.map((ch) => `Changed: ${ch.card.title} (was "${ch.card.before}", now "${ch.card.after}")`),
+                  "You can undo a change at any time with its Undo button here or under Changes.",
+                ]
+              : ["No settings on your PC were changed."];
             c.stage = "finished";
             c.waiting = "closed";
             c.outcome = "solved";
-            c.events.push({
-              kind: "finished",
-              outcome: "solved",
-              summary: ["You confirmed the problem is solved."],
-            });
+            c.events.push({ kind: "finished", outcome: "solved", summary });
+          } else if (args.reply === "not_fixed") {
+            const chg = changes.find((x) => x.case_id === c.id && x.state === "applied");
+            if (chg) {
+              chg.state = "undone";
+              c.events.push({ kind: "undone", title: chg.card.title });
+            }
+            c.waiting = "answer";
+            c.events.push({ kind: "say", text: "That wasn't it, so I put the setting back. Tell me what else you notice." });
           } else {
             c.waiting = "answer";
-            c.events.push({ kind: "say", text: "Got it. Tell me what happens now." });
+            c.events.push({ kind: "say", text: "Good to know. I'll keep that change. What is wrong now?" });
           }
           pushCase(c);
           return null;
         }
-        case "stop":
-          for (const t of timers) window.clearTimeout(t);
-          timers.clear();
+        case "stop": {
+          const id = String(args.id ?? "");
+          clearTimers(id);
+          const c = cases.find((x) => x.id === id);
+          if (c) {
+            c.waiting = "answer";
+            c.events.push({ kind: "say", text: "Stopped. Nothing else will run until you write to me." });
+            pushCase(c);
+          }
           return null;
+        }
         case "undo": {
           const chg = changes.find((x) => x.id === String(args.changeId ?? ""));
-          if (chg) chg.state = "undone";
+          if (chg) {
+            chg.state = "undone";
+            const c = cases.find((x) => x.id === chg.case_id);
+            if (c) {
+              c.events.push({ kind: "undone", title: chg.card.title });
+              pushCase(c);
+            }
+          }
           return null;
         }
         case "delete_case": {
-          const idx = cases.findIndex((x) => x.id === String(args.id ?? ""));
+          const id = String(args.id ?? "");
+          clearTimers(id);
+          const idx = cases.findIndex((x) => x.id === id);
           if (idx >= 0) cases.splice(idx, 1);
           return null;
         }

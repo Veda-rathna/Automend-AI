@@ -157,7 +157,16 @@ export function Settings({ info, refresh }: { info: Info | null; refresh: () => 
       <section className="page">
         <div>
           <h1>Settings</h1>
-          <p className="busy"><span aria-hidden />Loading your settings</p>
+          <h2>Look</h2>
+          <div className="segment" aria-hidden>
+            <button disabled>Dark</button>
+            <button disabled>Light</button>
+          </div>
+          <h2>Your AI</h2>
+          <div className="skeleton-list" aria-busy="true" aria-label="Loading your settings">
+            <div className="skeleton-row" />
+            <div className="skeleton-row" />
+          </div>
         </div>
       </section>
     );
@@ -686,6 +695,33 @@ function EditConnection({
         void save();
       }}
     >
+      {conn.provider === "chat_gpt" && conn.has_key && (
+        <div className="line-up">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              setErr("");
+              void api.chatgptSignOut()
+                .then(async (told) => {
+                  onAccount(await api.chatgptStatus().catch(() => ({ email: null, earlier: null })));
+                  setModels([]);
+                  await onSaved(
+                    told
+                      ? "Signed out of ChatGPT."
+                      : "Signed out on this computer. I couldn't tell OpenAI, so please also disconnect AutoMend in ChatGPT under Settings, Security and login.",
+                  );
+                })
+                .catch((e) => setErr(String(e)))
+                .finally(() => setBusy(false));
+            }}
+          >
+            Sign out
+          </button>
+        </div>
+      )}
+
       {conn.provider === "chat_gpt" && !conn.has_key && (
         waitingBrowser ? (
           <p className="busy" role="status">

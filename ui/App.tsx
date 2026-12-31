@@ -1,11 +1,11 @@
 import { ArrowLeftRight, CircleArrowUp, Cpu, PanelLeft, Plus, ScanSearch, Search, Settings as Gear, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Case, type Info } from "./api";
 import { Changes } from "./Changes";
 import { Chat } from "./Chat";
 import { Parts } from "./Parts";
 import { Upgrades } from "./Upgrades";
-import { Settings } from "./Settings";
+import { connectionName, Settings } from "./Settings";
 
 type View = "chat" | "parts" | "upgrades" | "changes" | "settings";
 
@@ -19,16 +19,23 @@ function byDay(cases: Case[]): [string, Case[]][] {
   return groups.filter(([, list]) => list.length > 0);
 }
 
+function isNarrowScreen(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(max-width: 760px)").matches;
+}
+
 export function App() {
   const [view, setView] = useState<View>("chat");
   const [cases, setCases] = useState<Case[]>([]);
   const [open, setOpen] = useState<string | null>(null);
+  const [chatKey, setChatKey] = useState(0);
   const [practice, setPractice] = useState<Set<string>>(new Set());
   const [info, setInfo] = useState<Info | null>(null);
   const [error, setError] = useState("");
-  const [side, setSide] = useState(true);
+  const [narrow, setNarrow] = useState(isNarrowScreen);
+  const [side, setSide] = useState(() => !isNarrowScreen());
   const [find, setFind] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
 
   const upsert = useCallback((c: Case) => {
     setCases((all) => {
@@ -37,12 +44,41 @@ export function App() {
     });
   }, []);
 
+  const refreshInfo = useCallback(() => api.info().then(setInfo), []);
+
   useEffect(() => {
     const off = api.onCase(upsert);
     api.cases().then(setCases);
-    api.info().then(setInfo);
+    void refreshInfo();
     return () => void off.then((f) => f());
-  }, [upsert]);
+  }, [upsert, refreshInfo]);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 760px)");
+    const onChange = (e: MediaQueryListEvent) => {
+      setNarrow(e.matches);
+      if (e.matches) setSide(false);
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  const closeDrawer = useCallback(() => {
+    setSide(false);
+    window.setTimeout(() => menuBtnRef.current?.focus(), 0);
+  }, []);
+
+  useEffect(() => {
+    if (!narrow || !side) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeDrawer();
+      }
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [narrow, side, closeDrawer]);
 
   const guard = useCallback(async (work: Promise<unknown>) => {
     setError("");
@@ -53,16 +89,30 @@ export function App() {
     }
   }, []);
 
-  const go = useCallback((v: View, id: string | null = null) => {
-    setView(v);
-    setOpen(id);
-    setError("");
-  }, []);
+  const go = useCallback(
+    (v: View, id: string | null = null) => {
+      if (v === "chat") {
+        setChatKey((k) => k + 1);
+      }
+      setView(v);
+      setOpen(id);
+      setError("");
+      if (narrow) setSide(false);
+    },
+    [narrow],
+  );
 
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
-      const f = { n: () => go("chat"), b: () => setSide((s) => !s), k: () => { setSide(true); setFind(""); } }[e.key.toLowerCase()];
+      const f = {
+        n: () => go("chat"),
+        b: () => setSide((s) => !s),
+        k: () => {
+          setSide(true);
+          setFind("");
+        },
+      }[e.key.toLowerCase()];
       if (f) {
         e.preventDefault();
         f();
@@ -72,19 +122,29 @@ export function App() {
     return () => window.removeEventListener("keydown", keys);
   }, [go]);
 
-  async function start(text: string, isPractice: boolean) {
-    const c = await api.startCase(text, isPractice);
-    if (isPractice) setPractice((p) => new Set(p).add(c.id));
-    // Updates may have arrived before this answer.
-    setCases((all) => (all.some((x) => x.id === c.id) ? all : [c, ...all]));
-    setOpen(c.id);
+  async function start(text: string, isPractice: boolean): Promise<boolean> {
+    setError("");
+    try {
+      const c = await api.startCase(text, isPractice);
+      if (isPractice) setPractice((p) => new Set(p).add(c.id));
+      // Updates may have arrived before this answer.
+      setCases((all) => (all.some((x) => x.id === c.id) ? all : [c, ...all]));
+      setOpen(c.id);
+      return true;
+    } catch (e) {
+      setError(`Could not start: ${String(e)}`);
+      return false;
+    }
   }
 
   async function remove(id: string) {
     setRemoving(null);
     await api.deleteCase(id);
     setCases((all) => all.filter((c) => c.id !== id));
-    if (open === id) setOpen(null);
+    if (open === id) {
+      setOpen(null);
+      setChatKey((k) => k + 1);
+    }
   }
 
   const shown = useMemo(
@@ -93,72 +153,119 @@ export function App() {
   );
   const current = cases.find((c) => c.id === open) ?? null;
   const ai = info?.connections.find((c) => c.id === info.active) ?? null;
+  const aiLabel = ai ? connectionName(ai) : "No AI";
+
+  const sidebar = (
+    <nav className={narrow ? "side drawer" : "side"} aria-label="Main">
+      <div className="top">
+        <span className="brand"><Logo />AutoMend</span>
+        <button
+          className="icon"
+          aria-label="Hide sidebar"
+          title="Hide sidebar (Ctrl+B)"
+          onClick={() => (narrow ? closeDrawer() : setSide(false))}
+        >
+          <PanelLeft />
+        </button>
+      </div>
+      <button className="row" title="Ctrl+N" onClick={() => go("chat")}><Plus />New problem</button>
+      <button className="row" title="Ctrl+K" onClick={() => setFind(find === null ? "" : null)}><Search />Search</button>
+      <button className="row" aria-current={view === "parts"} onClick={() => go("parts")}><ScanSearch />Parts check</button>
+      <button className="row" aria-current={view === "upgrades"} onClick={() => go("upgrades")}><CircleArrowUp />Upgrades</button>
+      <button className="row" aria-current={view === "changes"} onClick={() => go("changes")}><ArrowLeftRight />Changes and undo</button>
+      {find !== null && (
+        <input className="find" autoFocus aria-label="Search earlier problems" placeholder="Search earlier problems" value={find}
+          onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setFind(null)} />
+      )}
+      <div className="history">
+        {byDay(shown).map(([name, list]) => (
+          <section key={name}>
+            <h2>{name}</h2>
+            {list.map((c) => (
+              <div key={c.id} className="item" aria-current={view === "chat" && c.id === open}>
+                {removing === c.id ? (
+                  <>
+                    <span className="name">Delete this?</span>
+                    <button className="mini danger-btn" onClick={() => guard(remove(c.id))}>Delete</button>
+                    <button className="mini" onClick={() => setRemoving(null)}>Keep</button>
+                  </>
+                ) : (
+                  <>
+                    <button className="name" onClick={() => go("chat", c.id)}>{c.title}</button>
+                    {yourTurn(c) && <span className="dot" title="Waiting for you" />}
+                    <button className="icon del" aria-label={`Delete ${c.title}`} onClick={() => setRemoving(c.id)}><Trash2 /></button>
+                  </>
+                )}
+              </div>
+            ))}
+          </section>
+        ))}
+        {cases.length === 0 && !find && (
+          <p className="none">No conversations yet. Describe a problem to start your first check.</p>
+        )}
+        {find && shown.length === 0 && <p className="none">Nothing found for &ldquo;{find}&rdquo;</p>}
+      </div>
+      <button className="row foot" aria-current={view === "settings"} onClick={() => go("settings")}>
+        <Gear />Settings
+        <small>{aiLabel}</small>
+      </button>
+    </nav>
+  );
+
+  const shellClass = narrow
+    ? "app narrow"
+    : side
+      ? "app"
+      : "app closed";
 
   return (
-    <div className={side ? "app" : "app closed"}>
-      {side ? (
-        <nav className="side" aria-label="Main">
-          <div className="top">
-            <span className="brand"><Logo />AutoMend</span>
-            <button className="icon" aria-label="Hide sidebar" title="Hide sidebar (Ctrl+B)" onClick={() => setSide(false)}><PanelLeft /></button>
-          </div>
-          <button className="row" title="Ctrl+N" onClick={() => go("chat")}><Plus />New problem</button>
-          <button className="row" title="Ctrl+K" onClick={() => setFind(find === null ? "" : null)}><Search />Search</button>
-          <button className="row" aria-current={view === "parts"} onClick={() => go("parts")}><ScanSearch />Parts check</button>
-          <button className="row" aria-current={view === "upgrades"} onClick={() => go("upgrades")}><CircleArrowUp />Upgrades</button>
-          <button className="row" aria-current={view === "changes"} onClick={() => go("changes")}><ArrowLeftRight />Changes and undo</button>
-          {find !== null && (
-            <input className="find" autoFocus aria-label="Search earlier problems" placeholder="Search earlier problems" value={find}
-              onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setFind(null)} />
-          )}
-          <div className="history">
-            {byDay(shown).map(([name, list]) => (
-              <section key={name}>
-                <h2>{name}</h2>
-                {list.map((c) => (
-                  <div key={c.id} className="item" aria-current={view === "chat" && c.id === open}>
-                    {removing === c.id ? (
-                      <>
-                        <span className="name">Delete this?</span>
-                        <button className="mini" onClick={() => guard(remove(c.id))}>Delete</button>
-                        <button className="mini" onClick={() => setRemoving(null)}>Keep</button>
-                      </>
-                    ) : (
-                      <>
-                        <button className="name" onClick={() => go("chat", c.id)}>{c.title}</button>
-                        {yourTurn(c) && <span className="dot" title="Waiting for you" />}
-                        <button className="icon del" aria-label={`Delete ${c.title}`} onClick={() => setRemoving(c.id)}><Trash2 /></button>
-                      </>
-                    )}
-                  </div>
-                ))}
-              </section>
-            ))}
-            {find && shown.length === 0 && <p className="none">Nothing found</p>}
-          </div>
-          <button className="row foot" aria-current={view === "settings"} onClick={() => go("settings")}>
-            <Gear />Settings
-            <small>{ai ? ai.model : "No AI"}</small>
-          </button>
-        </nav>
+    <div className={shellClass}>
+      {narrow ? (
+        <>
+          {side && <div className="scrim" aria-hidden onClick={closeDrawer} />}
+          {side && sidebar}
+        </>
+      ) : side ? (
+        sidebar
       ) : (
         <div className="rail">
-          <button className="icon" aria-label="Show sidebar" title="Show sidebar (Ctrl+B)" onClick={() => setSide(true)}><PanelLeft /></button>
+          <button ref={menuBtnRef} className="icon" aria-label="Show sidebar" title="Show sidebar (Ctrl+B)" onClick={() => setSide(true)}><PanelLeft /></button>
           <button className="icon" aria-label="New problem" title="New problem (Ctrl+N)" onClick={() => go("chat")}><Plus /></button>
         </div>
       )}
       <main>
+        {narrow && !side && (
+          <button
+            ref={menuBtnRef}
+            className="icon drawer-toggle"
+            aria-label="Open menu"
+            aria-expanded={side}
+            onClick={() => setSide(true)}
+          >
+            <PanelLeft />
+          </button>
+        )}
         {view === "chat" && (
-          <Chat key={open ?? "new"} c={current} practice={!!open && practice.has(open)} info={info}
-            refreshInfo={() => api.info().then(setInfo)}
-            start={(t, p) => guard(start(t, p))} guard={guard} settings={() => go("settings")} />
+          <Chat
+            key={chatKey}
+            c={current}
+            practice={!!open && practice.has(open)}
+            info={info}
+            refreshInfo={refreshInfo}
+            start={start}
+            guard={guard}
+            settings={() => go("settings")}
+          />
         )}
         {view === "parts" && <Parts guard={guard} />}
         {view === "upgrades" && <Upgrades guard={guard} />}
-        {view === "changes" && <Changes guard={guard} />}
-        {view === "settings" && info && <Settings info={info} refresh={() => api.info().then(setInfo)} />}
+        {view === "changes" && <Changes guard={guard} goChat={() => go("chat")} />}
+        {view === "settings" && <Settings info={info} refresh={refreshInfo} />}
         {error && (
-          <div className="toast" role="alert">{error}<button className="icon" aria-label="Close" onClick={() => setError("")}><X /></button></div>
+          <div className="toast" role="alert">
+            <span>{error}</span>
+            <button className="icon" aria-label="Close" onClick={() => setError("")}><X /></button>
+          </div>
         )}
       </main>
     </div>

@@ -1,4 +1,25 @@
-import { ArrowUp, Check, ChevronUp, FlaskConical, MapPin, Settings as Gear, ShieldAlert, Square, Undo2, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  BatteryLow,
+  Check,
+  CheckCircle2,
+  ChevronUp,
+  CircleMinus,
+  Cpu,
+  FlaskConical,
+  Gauge,
+  MapPin,
+  Printer,
+  Settings as Gear,
+  ShieldAlert,
+  Square,
+  Undo2,
+  VolumeX,
+  WifiOff,
+  X,
+} from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type Case, type CaseEvent, type Info, type SavedConnection, type ServiceCard, type Theory, type Verdict } from "./api";
 import { connectionName, isConnectionReady, isLocalProvider } from "./Settings";
@@ -16,53 +37,125 @@ const STRONG = {
   set: "This is a system setting. I save the current one first. Say no if someone else manages this computer.",
   other: "Other apps use this part of the system. Say no if someone else manages this computer.",
 };
-const EXAMPLES = ["My internet is not working", "There is no sound", "My PC is very slow", "My battery drains fast", "My printer does not print"];
+
+const EXAMPLES = [
+  { text: "My internet is not working", hint: "Check proxy, DNS, and connection", icon: WifiOff },
+  { text: "There is no sound", hint: "Check mute, volume, and output", icon: VolumeX },
+  { text: "My PC is very slow", hint: "Check memory, apps, and drive health", icon: Gauge },
+  { text: "My battery drains fast", hint: "Measure battery wear and power plan", icon: BatteryLow },
+  { text: "My printer does not print", hint: "Check the printing service and queue", icon: Printer },
+];
 
 interface Props {
   c: Case | null;
   practice: boolean;
   info: Info | null;
   refreshInfo: () => Promise<void>;
-  start: (text: string, practice: boolean) => void;
+  start: (text: string, practice: boolean) => Promise<boolean>;
   guard: Guard;
   settings: () => void;
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 export function Chat({ c, practice, info, refreshInfo, start, guard, settings }: Props) {
   const [text, setText] = useState("");
   const [practise, setPractise] = useState(false);
+  const [pendingStart, setPendingStart] = useState<{ text: string; practice: boolean } | null>(null);
   const [stopping, setStopping] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [optimisticId, setOptimisticId] = useState<string | null | undefined>(undefined);
   const [switchError, setSwitchError] = useState("");
   const [onlineNotice, setOnlineNotice] = useState<string | null>(null);
+  const [hasNewMessage, setHasNewMessage] = useState(false);
+
   const noticedRef = useRef<Set<string>>(new Set());
   const box = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  const composeWrapRef = useRef<HTMLDivElement>(null);
+  const pendingTopRef = useRef<number | null>(null);
+  const flipPendingRef = useRef(false);
+  const nearBottomRef = useRef(true);
+  const prevCountRef = useRef<number>(c?.events.length ?? 0);
+  const seenForRef = useRef<string | null>(c?.id ?? null);
+  const seenCountRef = useRef<number>(c?.events.length ?? 0);
   const pickerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const busy = c?.waiting === "nothing";
-  const count = c?.events.length;
-  const inPractice = practise || practice;
+
+  const isChat = Boolean(c || pendingStart);
+  const busy = c ? c.waiting === "nothing" : Boolean(pendingStart);
+  const count = c?.events.length ?? 0;
+  const inPractice = practise || practice || Boolean(pendingStart?.practice);
+
+  // Track which items were already present when opening an old conversation
+  // so reopening never replays enter animations.
+  if (c && seenForRef.current !== c.id) {
+    seenForRef.current = c.id;
+    if (pendingStart) {
+      // Event 0 is the user bubble we already showed optimistically.
+      seenCountRef.current = 1;
+    } else {
+      seenCountRef.current = c.events.length;
+    }
+    prevCountRef.current = c.events.length;
+  }
+
+  useEffect(() => {
+    if (c && pendingStart) {
+      setPendingStart(null);
+    }
+  }, [c, pendingStart]);
 
   useLayoutEffect(() => {
     const t = box.current;
     if (!t) return;
     t.style.height = "auto";
     t.style.height = `${Math.min(t.scrollHeight, 220)}px`;
-  }, [text]);
+  }, [text, isChat]);
+
+  // Smooth FLIP glide when the message box moves from the welcome center to the bottom.
+  useLayoutEffect(() => {
+    if (!flipPendingRef.current) return;
+    flipPendingRef.current = false;
+    const oldTop = pendingTopRef.current;
+    pendingTopRef.current = null;
+    const el = composeWrapRef.current;
+    if (oldTop === null || !el || prefersReducedMotion()) return;
+    const newTop = el.getBoundingClientRect().top;
+    const deltaY = oldTop - newTop;
+    if (Math.abs(deltaY) < 4 || typeof el.animate !== "function") return;
+    el.animate(
+      [{ transform: `translateY(${deltaY}px)` }, { transform: "translateY(0)" }],
+      { duration: 210, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+  }, [isChat]);
+
   useEffect(() => {
     const l = log.current;
-    if (!l) return;
-    l.scrollTop = l.scrollHeight;
-    // A tall card should be read from its top, not from its Yes button.
-    const ask = l.querySelector(".ask");
-    if (ask && ask.getBoundingClientRect().top < l.getBoundingClientRect().top) ask.scrollIntoView({ block: "start" });
-  }, [count, busy]);
+    if (!l || !c) return;
+    const grew = count > prevCountRef.current;
+    prevCountRef.current = count;
+
+    if (nearBottomRef.current) {
+      l.scrollTop = l.scrollHeight;
+      setHasNewMessage(false);
+      // A tall card should be read from its top, not from its Yes button.
+      const ask = l.querySelector(".ask");
+      if (ask && ask.getBoundingClientRect().top < l.getBoundingClientRect().top) {
+        ask.scrollIntoView({ block: "start" });
+      }
+    } else if (grew) {
+      setHasNewMessage(true);
+    }
+  }, [c, count, busy]);
+
   useEffect(() => {
     if (!busy) setStopping(false);
   }, [busy]);
+
   useEffect(() => {
     if (!menuOpen) return;
     const onDown = (e: PointerEvent) => {
@@ -73,6 +166,7 @@ export function Chat({ c, practice, info, refreshInfo, start, guard, settings }:
     document.addEventListener("pointerdown", onDown);
     return () => document.removeEventListener("pointerdown", onDown);
   }, [menuOpen]);
+
   useEffect(() => {
     if (!menuOpen) return;
     const effective = optimisticId !== undefined ? optimisticId : (info?.active ?? null);
@@ -84,11 +178,44 @@ export function Chat({ c, practice, info, refreshInfo, start, guard, settings }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [menuOpen]);
 
-  function submit(t: string) {
-    if (!t.trim() || busy) return;
+  function onLogScroll() {
+    const l = log.current;
+    if (!l) return;
+    const near = l.scrollHeight - l.scrollTop - l.clientHeight <= 80;
+    nearBottomRef.current = near;
+    if (near && hasNewMessage) setHasNewMessage(false);
+  }
+
+  function jumpToLatest() {
+    const l = log.current;
+    if (!l) return;
+    nearBottomRef.current = true;
+    setHasNewMessage(false);
+    l.scrollTo({ top: l.scrollHeight, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+  }
+
+  async function submit(raw: string) {
+    const t = raw.trim();
+    if (!t || busy) return;
     setText("");
-    if (c) void guard(api.send(c.id, t));
-    else start(t, practise);
+    nearBottomRef.current = true;
+    setHasNewMessage(false);
+    if (c) {
+      void guard(api.send(c.id, t));
+      return;
+    }
+    if (composeWrapRef.current) {
+      pendingTopRef.current = composeWrapRef.current.getBoundingClientRect().top;
+      flipPendingRef.current = true;
+    }
+    const usePractice = practise;
+    setPendingStart({ text: t, practice: usePractice });
+    const ok = await start(t, usePractice);
+    if (!ok) {
+      setPendingStart(null);
+      setText(t);
+      window.setTimeout(() => box.current?.focus(), 0);
+    }
   }
 
   const effectiveId = optimisticId !== undefined ? optimisticId : (info?.active ?? null);
@@ -153,26 +280,26 @@ export function Chat({ c, practice, info, refreshInfo, start, guard, settings }:
   itemRefs.current.length = totalMenuItems;
 
   const compose = (
-    <div className="compose-wrap">
+    <div className="compose-wrap" ref={composeWrapRef}>
       {onlineNotice && (
-        <div className="ai-notice" role="status">
+        <div className="ai-notice enter" role="status">
           <span>From now on, this conversation goes to {onlineNotice}. Personal details are removed first.</span>
           <button type="button" className="icon" aria-label="Dismiss notice" onClick={() => setOnlineNotice(null)}><X /></button>
         </div>
       )}
       {switchError && <p className="field-err" role="alert">{switchError}</p>}
-      <form className="compose" onSubmit={(e) => { e.preventDefault(); submit(text); }}>
+      <form className="compose" onSubmit={(e) => { e.preventDefault(); void submit(text); }}>
         <textarea ref={box} aria-label="Your message" rows={1} value={text} autoFocus
-          placeholder={c ? "Reply to AutoMend" : "Describe the problem in your own words"}
+          placeholder={isChat ? "Reply to AutoMend" : "Describe the problem in your own words"}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              submit(text);
+              void submit(text);
             }
           }} />
         <div className="tools">
-          {!c && (
+          {!isChat && (
             <button type="button" className="chip" aria-pressed={practise} title="Try AutoMend on a pretend PC. Your computer is not touched."
               onClick={() => { setPractise(!practise); setMenuOpen(false); }}><FlaskConical />Practice PC</button>
           )}
@@ -210,7 +337,7 @@ export function Chat({ c, practice, info, refreshInfo, start, guard, settings }:
                 {menuOpen && (
                   <div
                     id="ai-picker-menu"
-                    className="picker-menu"
+                    className="picker-menu enter"
                     role="menu"
                     aria-label="Choose AI"
                     onKeyDown={handleMenuKey}
@@ -275,57 +402,128 @@ export function Chat({ c, practice, info, refreshInfo, start, guard, settings }:
             )}
           </div>
           {busy ? (
-            <button type="button" className="send stop" aria-label="Stop" title="Stop" disabled={stopping}
-              onClick={() => { setStopping(true); void api.stop(c.id); }}><Square /></button>
+            <button
+              type="button"
+              className="send stop"
+              aria-label="Stop"
+              title="Stop"
+              disabled={stopping || !c}
+              onClick={() => {
+                if (!c) return;
+                setStopping(true);
+                void api.stop(c.id);
+              }}
+            >
+              <Square />
+            </button>
           ) : (
-            <button className="send" aria-label={c ? "Send" : "Find the cause"} title={c ? "Send" : "Find the cause"} disabled={!text.trim()}><ArrowUp /></button>
+            <button className="send" aria-label={isChat ? "Send" : "Find the cause"} title={isChat ? "Send" : "Find the cause"} disabled={!text.trim()}><ArrowUp /></button>
           )}
         </div>
       </form>
     </div>
   );
 
-  if (!c) {
+  if (!isChat) {
     return (
       <section className="welcome">
-        <h1>What's wrong with your computer?</h1>
-        {compose}
-        <div className="examples">
-          {EXAMPLES.map((e) => <button key={e} className="chip" onClick={() => submit(e)}>{e}</button>)}
+        <div className="welcome-hero">
+          <span className="welcome-logo" aria-hidden><Cpu /></span>
+          <h1>What&apos;s wrong with your computer?</h1>
+          <p className="welcome-sub">Describe it in your own words. I check first, explain clearly, and change nothing without your yes.</p>
         </div>
-        <p className="hint">
-          {practise
-            ? "Practice mode uses a pretend PC. Your computer is not touched."
-            : "I look for the cause first, and change nothing without your yes."}
-        </p>
+        {compose}
+        {practise && (
+          <div className="practice-banner enter" role="status">
+            <FlaskConical className="in" aria-hidden />
+            <span>Practice mode uses a safe pretend PC. Nothing on your real computer is touched.</span>
+          </div>
+        )}
+        <div className="problem-grid" role="group" aria-label="Common problems">
+          {EXAMPLES.map((ex) => {
+            const Icon = ex.icon;
+            return (
+              <button key={ex.text} className="problem-card" onClick={() => void submit(ex.text)}>
+                <span className="problem-icon" aria-hidden><Icon /></span>
+                <span className="problem-copy">
+                  <b>{ex.text}</b>
+                  <small>{ex.hint}</small>
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </section>
     );
   }
 
+  if (!c && pendingStart) {
+    return (
+      <section className="chat">
+        <header>
+          <h1>{pendingStart.text.length > 60 ? `${pendingStart.text.slice(0, 57)}...` : pendingStart.text}</h1>
+          {pendingStart.practice && <span className="chip still"><FlaskConical />Practice PC</span>}
+        </header>
+        <div className="log" ref={log}>
+          <div className="column" aria-live="polite">
+            <p className="bubble enter">{pendingStart.text}</p>
+            <p className="busy"><span aria-hidden />Starting checks...</p>
+          </div>
+        </div>
+        <div className="bottom">
+          {compose}
+          <p className="hint">AutoMend can be wrong. It changes nothing without your yes.</p>
+        </div>
+      </section>
+    );
+  }
+
+  if (!c) return null;
+
   const lastAsk = c.events.reduce((k, e, i) => (["applied", "guide"].includes(e.kind) ? i : k), -1);
   const groups = group(c.events);
+  const seen = seenCountRef.current;
+  const hasLiveChecks = busy && Array.isArray(groups.at(-1));
+
   return (
     <section className="chat">
       <header>
         <h1>{c.title}</h1>
         {practice && <span className="chip still"><FlaskConical />Practice PC</span>}
       </header>
-      <div className="log" ref={log}>
+      <div className="log" ref={log} onScroll={onLogScroll}>
         <div className="column" aria-live="polite">
-          {groups.map((g, k) =>
-            Array.isArray(g) ? (
-              <Checks key={`c${g[0].i}`} list={g.map((x) => x.e)} live={busy && k === groups.length - 1} />
-            ) : (
-              <Item key={g.i} e={g.e} c={c} guard={guard} asking={g.i === lastAsk && c.waiting === "confirmation"} />
-            ),
+          {groups.map((g, k) => {
+            if (Array.isArray(g)) {
+              const live = busy && k === groups.length - 1;
+              return <Checks key={`c${g[0].i}`} list={g.map((x) => x.e)} live={live} stopping={stopping} />;
+            }
+            const isNew = g.i >= seen;
+            return (
+              <Item
+                key={g.i}
+                e={g.e}
+                c={c}
+                guard={guard}
+                asking={g.i === lastAsk && c.waiting === "confirmation"}
+                isNew={isNew}
+              />
+            );
+          })}
+          {busy && !hasLiveChecks && (
+            <p className="busy" role="status"><span aria-hidden />{stopping ? "Stopping..." : "Working on it..."}</p>
           )}
-          {busy && <p className="busy"><span aria-hidden />{stopping ? "Stopping" : "Working on it"}</p>}
           {c.sent.length > 0 && !busy && (
             <Fold title="What was sent to the AI"><pre>{c.sent.join("\n\n")}</pre></Fold>
           )}
         </div>
       </div>
       <div className="bottom">
+        {hasNewMessage && (
+          <button type="button" className="new-msg enter" onClick={jumpToLatest}>
+            <ArrowDown className="in" aria-hidden />New message
+          </button>
+        )}
         {compose}
         <p className="hint">AutoMend can be wrong. It changes nothing without your yes.</p>
       </div>
@@ -348,89 +546,135 @@ function group(events: CaseEvent[]): (Slot | { i: number; e: Checked }[])[] {
   return out;
 }
 
-function Checks({ list, live }: { list: Checked[]; live: boolean }) {
-  const title = live || list.length === 1 ? list[list.length - 1].label : `Ran ${list.length} checks`;
+function Checks({ list, live, stopping }: { list: Checked[]; live: boolean; stopping: boolean }) {
+  if (live) {
+    return (
+      <div className="checks-live" role="status">
+        <ul>
+          {list.map((e, i) => (
+            <li key={i} className={e.ok ? "done" : "failed"}>
+              {e.ok ? <Check className="in ok-icon" aria-hidden /> : <CircleMinus className="in" aria-hidden />}
+              <span>{e.label}{!e.ok && " — not possible here"}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="busy"><span aria-hidden />{stopping ? "Stopping..." : "Checking..."}</p>
+      </div>
+    );
+  }
+  const title = list.length === 1 ? list[0].label : `Ran ${list.length} checks`;
   return (
     <Fold title={title}>
       <ul className="checks">
-        {list.map((e, i) => <li key={i} className={e.ok ? "" : "failed"}>{e.label}{!e.ok && " (not possible here)"}</li>)}
+        {list.map((e, i) => (
+          <li key={i} className={e.ok ? "" : "failed"}>
+            {e.ok ? <Check className="in ok-icon" aria-hidden /> : <CircleMinus className="in" aria-hidden />}
+            <span>{e.label}{!e.ok && " (not possible here)"}</span>
+          </li>
+        ))}
       </ul>
     </Fold>
   );
 }
 
-function Item({ e, c, guard, asking }: { e: CaseEvent; c: Case; guard: Guard; asking: boolean }) {
+function Item({ e, c, guard, asking, isNew }: { e: CaseEvent; c: Case; guard: Guard; asking: boolean; isNew: boolean }) {
   const verdict = c.events.findLast((x) => x.kind === "verdict");
   const repair = verdict?.verdict === "workshop" || verdict?.verdict === "danger";
+  const enter = isNew ? " enter" : "";
+  const enterFade = isNew ? " enter-fade" : "";
   switch (e.kind) {
     case "user":
-      return <p className="bubble">{e.text}</p>;
+      return <p className={`bubble${enter}`}>{e.text}</p>;
     case "say":
-      return <Text text={e.text} />;
+      return <div className={enter.trim() || undefined}><Text text={e.text} /></div>;
     case "problem":
-      return <p className="problem">{e.text}</p>;
+      return <p className={`problem${enter}`}>{e.text}</p>;
     case "undone":
-      return <p className="did"><Undo2 />Put back: {e.title}</p>;
+      return <p className={`did${enter}`}><Undo2 />Put back: {e.title}</p>;
     case "checked":
       return null;
     case "theory": {
       const t = c.theories.find((x) => x.id === e.theory);
-      return t ? <TheoryView t={t} /> : null;
+      return t ? <div className={enter.trim() || undefined}><TheoryView t={t} /></div> : null;
     }
     case "verdict":
-      return e.verdict === "software" ? null : <p className={`verdict ${e.verdict}`}><b>{VERDICTS[e.verdict]}</b>{e.text}</p>;
+      return e.verdict === "software" ? null : <p className={`verdict ${e.verdict}${enter}`}><b>{VERDICTS[e.verdict]}</b>{e.text}</p>;
     case "service":
-      return <Service card={e.card} guard={guard} />;
+      return <Service card={e.card} guard={guard} enterClass={enterFade} />;
     case "sound_test":
       return c.waiting === "sound_test" && c.events.at(-1) === e ? (
-        <div className="ask">
-          <h3>May I play a test sound?</h3>
-          <p>{e.text}</p>
-          <div className="buttons">
-            <button onClick={() => guard(api.soundTest(c.id, false))}>Skip it</button>
-            <button className="primary" onClick={() => guard(api.soundTest(c.id, true))}>Play the sound</button>
-          </div>
-        </div>
+        <SoundTestCard c={c} text={e.text} guard={guard} enterClass={enterFade} />
       ) : (
-        <Text text={e.text} />
+        <div className={enter.trim() || undefined}><Text text={e.text} /></div>
       );
     case "proposal":
-      return <Proposal e={e} c={c} guard={guard} />;
+      return <Proposal e={e} c={c} guard={guard} enterClass={enterFade} />;
     case "applied":
       return (
-        <>
+        <div className={`applied-block${enter}`}>
           <p className="did"><Check />{e.title}</p>
           <BeforeAfter before={e.measured?.before.length ? e.measured.before : [e.before]} after={e.measured?.after.length ? e.measured.after : [e.after]} />
-          {asking && <Confirm c={c} guard={guard} change />}
-        </>
+          {asking && <Confirm c={c} guard={guard} change enterClass={enterFade} />}
+        </div>
       );
     case "guide":
       return (
-        <>
+        <div className={`applied-block${enter}`}>
           <div className="text">
             <p>{e.text}</p>
             <ol>{e.steps.map((s) => <li key={s}>{s}</li>)}</ol>
           </div>
           {e.open && <button className="fit" onClick={() => guard(api.openPlace(e.open!))}>Open the settings</button>}
-          {asking && <Confirm c={c} guard={guard} repair={repair} />}
-        </>
+          {asking && <Confirm c={c} guard={guard} repair={repair} enterClass={enterFade} />}
+        </div>
       );
     case "finished":
       return (
-        <div className="text finished">
-          <p><strong>{e.outcome === "solved" ? "Solved. Glad it works again." : "Not solved yet."}</strong></p>
+        <div className={`finished${e.outcome === "solved" ? " solved" : ""}${enterFade}`}>
+          <div className="finished-head">
+            {e.outcome === "solved" && (
+              <svg className={isNew ? "solved-mark draw" : "solved-mark"} viewBox="0 0 28 28" aria-hidden>
+                <circle className="solved-circle" cx="14" cy="14" r="12" />
+                <path className="solved-tick" d="M8.5 14.5l3.6 3.6 7.4-7.6" />
+              </svg>
+            )}
+            <strong>{e.outcome === "solved" ? "Solved. Glad it works again." : "Not solved yet."}</strong>
+          </div>
           <ul>{e.summary.map((s) => <li key={s}>{s}</li>)}</ul>
         </div>
       );
   }
 }
 
-function Service({ card, guard }: { card: ServiceCard; guard: Guard }) {
+function SoundTestCard({ c, text, guard, enterClass }: { c: Case; text: string; guard: Guard; enterClass: string }) {
+  const [acting, setActing] = useState<string | null>(null);
+  const run = async (label: string, yes: boolean) => {
+    setActing(label);
+    await guard(api.soundTest(c.id, yes));
+    setActing(null);
+  };
+  return (
+    <div className={`ask${enterClass}`}>
+      <h3>May I play a test sound?</h3>
+      <p>{text}</p>
+      <div className="buttons">
+        <button disabled={acting !== null} onClick={() => void run("skip", false)}>
+          {acting === "skip" ? "Skipping..." : "Skip it"}
+        </button>
+        <button className="primary" disabled={acting !== null} onClick={() => void run("play", true)}>
+          {acting === "play" ? "Playing..." : "Play the sound"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Service({ card, guard, enterClass }: { card: ServiceCard; guard: Guard; enterClass: string }) {
   const [city, setCity] = useState(() => localStorage.getItem("city") ?? "");
   const { prices } = card;
   const known = card.part !== "unknown";
   return (
-    <div className="ask service">
+    <div className={`ask service${enterClass}`}>
       <h3>{known ? `Getting the ${card.part_name} repaired` : "Getting it repaired"}</h3>
       {prices ? (
         <div>
@@ -475,13 +719,29 @@ function TheoryView({ t }: { t: Theory }) {
   );
 }
 
-function Proposal({ e, c, guard }: { e: Extract<CaseEvent, { kind: "proposal" }>; c: Case; guard: Guard }) {
+function Proposal({
+  e,
+  c,
+  guard,
+  enterClass,
+}: {
+  e: Extract<CaseEvent, { kind: "proposal" }>;
+  c: Case;
+  guard: Guard;
+  enterClass: string;
+}) {
+  const [acting, setActing] = useState<"no" | "yes" | null>(null);
   const { card, fingerprint } = e.proposal;
   if (e.answer !== null || c.waiting !== "approval") {
     return <p className="answered">{e.answer ? "You allowed: " : e.answer === false ? "You said no to: " : ""}{card.title}</p>;
   }
+  const decide = async (kind: "no" | "yes") => {
+    setActing(kind);
+    await guard(kind === "yes" ? api.approve(c.id, fingerprint) : api.decline(c.id));
+    setActing(null);
+  };
   return (
-    <div className="ask">
+    <div className={`ask${enterClass}`}>
       <h3>{card.title}?</h3>
       <p>{e.why}{e.workaround && " This is a workaround. It helps, but the original cause stays."}</p>
       <dl>
@@ -493,8 +753,12 @@ function Proposal({ e, c, guard }: { e: Extract<CaseEvent, { kind: "proposal" }>
       </dl>
       {card.risk === "strong" && <p className="warn"><ShieldAlert />{STRONG[e.proposal.action.type === "set" ? "set" : "other"]}</p>}
       <div className="buttons">
-        <button onClick={() => guard(api.decline(c.id))}>No</button>
-        <button className="primary" onClick={() => guard(api.approve(c.id, fingerprint))}>Yes, make this change</button>
+        <button disabled={acting !== null} onClick={() => void decide("no")}>
+          {acting === "no" ? "Skipping..." : "No"}
+        </button>
+        <button className="primary" disabled={acting !== null} onClick={() => void decide("yes")}>
+          {acting === "yes" ? "Applying..." : "Yes, make this change"}
+        </button>
       </div>
     </div>
   );
@@ -503,22 +767,61 @@ function Proposal({ e, c, guard }: { e: Extract<CaseEvent, { kind: "proposal" }>
 function BeforeAfter({ before, after }: { before: string[]; after: string[] }) {
   return (
     <div className="compare">
-      <div><small>Before</small>{before.map((x) => <p key={x}>{x}</p>)}</div>
-      <div><small>After</small>{after.map((x) => <p key={x} className={before.includes(x) ? "" : "new"}>{x}</p>)}</div>
+      <div>
+        <small>Before</small>
+        {before.map((x) => <p key={x}>{x}</p>)}
+      </div>
+      <div className="compare-arrow" aria-hidden><ArrowRight /></div>
+      <div>
+        <small>After</small>
+        {after.map((x) => {
+          const changed = !before.includes(x);
+          return (
+            <p key={x} className={changed ? "new" : ""}>
+              {changed && <CheckCircle2 className="in ok-icon" aria-hidden />}
+              <span>{x}</span>
+              {changed && <span className="tag same mini-tag">Changed</span>}
+            </p>
+          );
+        })}
+      </div>
     </div>
   );
 }
 
-function Confirm({ c, guard, change, repair }: { c: Case; guard: Guard; change?: boolean; repair?: boolean }) {
-  const say = (r: "works" | "not_fixed" | "new_problem") => () => guard(api.confirm(c.id, r));
+function Confirm({
+  c,
+  guard,
+  change,
+  repair,
+  enterClass,
+}: {
+  c: Case;
+  guard: Guard;
+  change?: boolean;
+  repair?: boolean;
+  enterClass: string;
+}) {
+  const [acting, setActing] = useState<"works" | "not_fixed" | "new_problem" | null>(null);
+  const say = (r: "works" | "not_fixed" | "new_problem") => async () => {
+    setActing(r);
+    await guard(api.confirm(c.id, r));
+    setActing(null);
+  };
   return (
-    <div className="ask">
+    <div className={`ask${enterClass}`}>
       <h3>{repair ? "How did the repair go?" : "Does it work now?"}</h3>
       <p>{repair ? "Come back after the repair and tell me. This conversation stays saved." : "Please try it, then tell me."}</p>
       <div className="options">
-        <button onClick={say("works")}>{repair ? "Repaired, it works now" : "Yes, it works"}</button>
-        <button onClick={say("not_fixed")}>{repair ? "That was not the cause" : change ? "No, put it back and keep looking" : "No, keep looking"}</button>
-        <button onClick={say("new_problem")}>Better, but something else is wrong</button>
+        <button disabled={acting !== null} onClick={() => void say("works")()}>
+          {acting === "works" ? "Saving..." : repair ? "Repaired, it works now" : "Yes, it works"}
+        </button>
+        <button disabled={acting !== null} onClick={() => void say("not_fixed")()}>
+          {acting === "not_fixed" ? (change ? "Putting it back..." : "Checking...") : repair ? "That was not the cause" : change ? "No, put it back and keep looking" : "No, keep looking"}
+        </button>
+        <button disabled={acting !== null} onClick={() => void say("new_problem")()}>
+          {acting === "new_problem" ? "Saving..." : "Better, but something else is wrong"}
+        </button>
       </div>
     </div>
   );

@@ -42,7 +42,16 @@ export function Upgrades({ guard }: { guard: Guard }) {
           </div>
         </form>
         {!reply && <div className="examples">{EXAMPLES.map((e) => <button key={e} className="chip" disabled={!pc} onClick={() => { setText(e); ask(e); }}>{e}</button>)}</div>}
-        {!pc && <p className="busy"><span aria-hidden />Reading the parts of this PC</p>}
+        {!pc && (
+          <>
+            <p className="busy"><span aria-hidden />Reading the parts of this PC</p>
+            <div className="skeleton-list" aria-hidden>
+              <div className="skeleton-row" />
+              <div className="skeleton-row" />
+              <div className="skeleton-row" />
+            </div>
+          </>
+        )}
         {reply && (
           <>
             {reply.text && <p>{reply.text}</p>}
