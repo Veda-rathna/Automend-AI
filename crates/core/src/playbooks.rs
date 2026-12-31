@@ -9,6 +9,7 @@ use crate::case::*;
 use crate::engine::{Brain, Step};
 use crate::pc::{Check, Stop};
 use crate::service::Part;
+use crate::{here, OS};
 use serde_json::{json, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -455,7 +456,7 @@ fn internet(case: &Case) -> Vec<Cause> {
     if is(dns, "wifi_service_running", false) {
         out.push(Cause {
             id: "wifi-service",
-            text: "The Windows Wi-Fi service is stopped, so Wi-Fi can't work.".into(),
+            text: "The Wi-Fi service is stopped, so Wi-Fi can't work.".into(),
             evidence: vec!["The Wi-Fi service is not running.".into()],
             verdict: VerdictKind::Software,
             fix: set(
@@ -492,7 +493,15 @@ fn internet(case: &Case) -> Vec<Cause> {
                 "The proxy server did not answer when I tried it.".into(),
             ],
             verdict: VerdictKind::Software,
-            fix: set(Setting::SystemProxy, json!(false), Check::Internet),
+            // A Mac keeps a proxy for each network.
+            fix: match proxy.and_then(|p| p["adapter"].as_str()) {
+                Some(a) => set(
+                    Setting::NetworkProxy { adapter: a.into() },
+                    json!([]),
+                    Check::Internet,
+                ),
+                None => set(Setting::SystemProxy, json!(false), Check::Internet),
+            },
         });
     }
     if is(net, "reaches_internet", true) && is(net, "finds_names", false) {
@@ -580,7 +589,7 @@ fn sound(case: &Case) -> Vec<Cause> {
     if is(audio, "service_running", false) {
         out.push(Cause {
             id: "sound-service",
-            text: "The Windows sound service is stopped.".into(),
+            text: "The sound service is stopped.".into(),
             evidence: vec!["The sound service is not running.".into()],
             verdict: VerdictKind::Software,
             fix: set(
@@ -595,7 +604,7 @@ fn sound(case: &Case) -> Vec<Cause> {
     if is(audio, "has_output", false) && is(audio, "service_running", true) {
         out.push(Cause {
             id: "no-output",
-            text: "Windows doesn't see any speaker or headphone.".into(),
+            text: format!("{OS} doesn't see any speaker or headphone."),
             evidence: vec!["No sound output device was found.".into()],
             verdict: VerdictKind::SimpleHardware,
             fix: hands(
@@ -630,7 +639,7 @@ fn sound(case: &Case) -> Vec<Cause> {
     if level.is_some_and(|l| l < 0.001) {
         out.push(Cause {
             id: "sound-stuck",
-            text: "Windows accepts the sound but nothing reaches the output, so the sound service may be stuck.".into(),
+            text: "The PC accepts the sound but nothing reaches the output, so the sound service may be stuck.".into(),
             evidence: vec!["I played a test tone and measured no level at the output.".into()],
             verdict: VerdictKind::Software,
             fix: Fix::Change {
@@ -646,7 +655,7 @@ fn sound(case: &Case) -> Vec<Cause> {
             .to_string();
         out.push(Cause {
             id: "wrong-output",
-            text: format!("Sound is leaving Windows through \"{name}\". If you hear nothing, that may be the wrong device, or its cable or power is the problem."),
+            text: format!("Sound is leaving the PC through \"{name}\". If you hear nothing, that may be the wrong device, or its cable or power is the problem."),
             evidence: vec!["My test tone was measured at the output.".into()],
             verdict: VerdictKind::SimpleHardware,
             fix: hands(
@@ -676,7 +685,7 @@ fn slow(case: &Case) -> Vec<Cause> {
         out.push(Cause {
             id: "failing-drive",
             text: format!("Your drive \"{}\" reports that it is failing.", d["name"].as_str().unwrap_or("")),
-            evidence: vec![format!("Windows rates its health as {}.", d["health"].as_str().unwrap_or(""))],
+            evidence: vec![format!("{OS} rates its health as {}.", d["health"].as_str().unwrap_or(""))],
             verdict: VerdictKind::Workshop,
             fix: hands(
                 &[
@@ -760,7 +769,7 @@ fn slow(case: &Case) -> Vec<Cause> {
             fix: hands(
                 &[
                     "Save your work, then close and reopen the busiest app listed above.",
-                    "If it is Windows Update or a virus scan, let it finish.",
+                    "If it is a system update or a virus scan, let it finish.",
                 ],
                 None,
             ),
@@ -970,6 +979,7 @@ fn crash(case: &Case) -> Vec<Cause> {
     {
         out.push(device_problem(d));
     }
+    // The other systems look after drivers by themselves.
     if case
         .reading(&Check::RecentUpdates)
         .is_some_and(|u| u["updates"].as_array().is_some_and(|u| !u.is_empty()))
@@ -979,7 +989,7 @@ fn crash(case: &Case) -> Vec<Cause> {
             id: "update-drivers",
             text: "A driver or a recent update may be making the PC crash.".into(),
             evidence: vec![match count("crashes") {
-                0 => "Windows installed updates recently.".into(),
+                0 => "The system installed updates recently.".into(),
                 n => format!("Windows recorded {n} crashes in the last 30 days and no serious hardware fault."),
             }],
             verdict: VerdictKind::Unsure,
@@ -995,13 +1005,24 @@ fn crash(case: &Case) -> Vec<Cause> {
     }
     out.push(Cause {
         id: "memory-test",
-        text: "The memory could be faulty. Windows has its own test for that.".into(),
+        text: format!(
+            "The memory could be faulty. {}",
+            here(
+                "Windows has its own test for that.",
+                "A Mac has its own hardware test.",
+                "It can be tested before the system starts.",
+            )
+        ),
         evidence: vec!["Faulty memory causes crashes at random moments.".into()],
         verdict: VerdictKind::Unsure,
         fix: hands(
             &[
-                "Save your work. The test restarts the PC and takes about 20 minutes.",
-                "Open Start, type \"Windows Memory Diagnostic\" and choose Restart now.",
+                "Save your work. The test needs a restart and takes about 20 minutes.",
+                here(
+                    "Open Start, type \"Windows Memory Diagnostic\" and choose Restart now.",
+                    "Shut the Mac down. On newer Macs, hold the power button until the start options appear, then press Command and D. On older Intel Macs, switch on and hold D.",
+                    "Restart and choose \"Memory test\" in the start menu, if it is there. If it is missing, a service center can run the test.",
+                ),
                 "If it finds problems, write down the message and show it to a service center.",
             ],
             None,
@@ -1042,12 +1063,16 @@ fn screen(case: &Case) -> Vec<Cause> {
     }
     out.push(Cause {
         id: "display-reset",
-        text: "The part of Windows that draws the picture may be stuck.".into(),
+        text: "The part of the system that draws the picture may be stuck.".into(),
         evidence: vec!["This is the most harmless cause, so it is worth trying first.".into()],
         verdict: VerdictKind::Unsure,
         fix: hands(
             &[
-                "Hold the Windows key, Ctrl and Shift together and press B. The screen blinks once.",
+                here(
+                    "Hold the Windows key, Ctrl and Shift together and press B. The screen blinks once.",
+                    "Lock the screen with Control, Command and Q, wait ten seconds and unlock it.",
+                    "Lock the screen, wait ten seconds and unlock it.",
+                ),
                 "If you use a separate monitor, push its cable in firmly at both ends.",
                 "Restart the PC.",
             ],
@@ -1112,7 +1137,7 @@ fn printer(case: &Case) -> Vec<Cause> {
     if is(p, "service_running", false) {
         out.push(Cause {
             id: "print-service",
-            text: "The part of Windows that handles printing is stopped.".into(),
+            text: "The part of the system that handles printing is stopped.".into(),
             evidence: vec!["The printing service is not running.".into()],
             verdict: VerdictKind::Software,
             fix: set(
@@ -1132,7 +1157,7 @@ fn printer(case: &Case) -> Vec<Cause> {
     if p.is_some() && list.is_empty() {
         out.push(Cause {
             id: "no-printer",
-            text: "Windows doesn't know any printer.".into(),
+            text: format!("{OS} doesn't know any printer."),
             evidence: vec!["The list of printers is empty.".into()],
             verdict: VerdictKind::Software,
             fix: hands(
@@ -1187,7 +1212,7 @@ fn bluetooth(case: &Case) -> Vec<Cause> {
     if is(b, "radio", false) {
         out.push(Cause {
             id: "no-bluetooth",
-            text: "Windows finds no Bluetooth part in this PC.".into(),
+            text: format!("{OS} finds no Bluetooth part in this PC."),
             evidence: vec!["No Bluetooth hardware is listed.".into()],
             verdict: VerdictKind::Unsure,
             fix: hands(
@@ -1204,7 +1229,7 @@ fn bluetooth(case: &Case) -> Vec<Cause> {
     if is(b, "service_running", false) {
         out.push(Cause {
             id: "bluetooth-service",
-            text: "The Windows Bluetooth service is stopped.".into(),
+            text: "The Bluetooth service is stopped.".into(),
             evidence: vec!["The Bluetooth service is not running.".into()],
             verdict: VerdictKind::Software,
             fix: set(

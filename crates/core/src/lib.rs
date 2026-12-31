@@ -20,6 +20,20 @@ pub mod sim;
 pub mod store;
 pub mod upgrade;
 
+/// The system's name as people know it.
+pub const OS: &str = here("Windows", "macOS", "Linux");
+
+/// Picks the text for this system.
+pub const fn here(windows: &'static str, mac: &'static str, linux: &'static str) -> &'static str {
+    if cfg!(windows) {
+        windows
+    } else if cfg!(target_os = "macos") {
+        mac
+    } else {
+        linux
+    }
+}
+
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -328,8 +328,6 @@ fn changes(state: State<App>) -> Vec<Change> {
 struct Info {
     settings: Settings,
     has_key: bool,
-    /// Fixes run on Windows only in this version.
-    can_fix: bool,
     data_folder: String,
 }
 
@@ -342,7 +340,6 @@ fn info(state: State<App>) -> Info {
             .as_ref()
             .is_some_and(|c| !state.key(c).is_empty()),
         settings,
-        can_fix: cfg!(windows),
         data_folder: state.root.display().to_string(),
     }
 }
@@ -395,11 +392,8 @@ fn forget_key(state: State<App>, connection: Connection) {
 }
 
 #[tauri::command]
-fn open_place(place: Place) {
-    #[cfg(windows)]
-    automend_core::platform::windows::open(place);
-    #[cfg(not(windows))]
-    let _ = place;
+fn open_place(place: Place) -> Res<()> {
+    platform::open(place).map_err(|e| e.to_string())
 }
 
 /// Opens a page in the user's browser. Only pages written into the app.

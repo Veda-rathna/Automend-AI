@@ -26,13 +26,21 @@ impl Service {
             Service::Bluetooth => "bthserv",
         }
     }
+    /// The name on this system, for the exact line of a card.
+    fn exact_name(self) -> &'static str {
+        match self {
+            Service::Printing if !cfg!(windows) => "cups",
+            Service::Bluetooth if !cfg!(windows) => "bluetooth",
+            s => s.windows_name(),
+        }
+    }
     pub fn plain(self) -> &'static str {
         match self {
-            Service::Audio => "Windows sound service",
-            Service::Wifi => "Windows Wi-Fi service",
-            Service::Dhcp => "Windows network address service",
-            Service::Printing => "Windows printing service",
-            Service::Bluetooth => "Windows Bluetooth service",
+            Service::Audio => "sound service",
+            Service::Wifi => "Wi-Fi service",
+            Service::Dhcp => "network address service",
+            Service::Printing => "printing service",
+            Service::Bluetooth => "Bluetooth service",
         }
     }
 }
@@ -43,6 +51,9 @@ impl Service {
 pub enum Setting {
     /// bool: is the manual proxy switched on for this user
     SystemProxy,
+    /// list of "web", "secure_web" and "socks": the proxies that are on for one
+    /// network service. A Mac keeps them apart, so undo needs each of them.
+    NetworkProxy { adapter: String },
     /// list of IPv4 strings, empty = automatic
     DnsServers { adapter: String },
     /// bool: is the service running
@@ -69,7 +80,7 @@ pub enum Action {
     },
     /// One-shot: leaves no setting behind, so there is nothing to undo.
     RestartService { service: Service },
-    /// One-shot: Windows rebuilds the list by itself.
+    /// One-shot: The system rebuilds the list by itself.
     ClearDnsCache,
 }
 
@@ -119,11 +130,11 @@ impl Setting {
 
     pub fn admin_reason(&self) -> Option<&'static str> {
         match self {
-            Setting::DnsServers { .. } => {
-                Some("Windows only lets administrators change network address settings.")
+            Setting::DnsServers { .. } | Setting::NetworkProxy { .. } => {
+                Some("The system only lets administrators change network address settings.")
             }
             Setting::ServiceRunning { .. } => {
-                Some("Windows only lets administrators start or stop services.")
+                Some("The system only lets administrators start or stop services.")
             }
             _ => None,
         }
@@ -142,6 +153,11 @@ impl Setting {
                 a.len() <= 8
                     && a.iter()
                         .all(|x| x.as_str().is_some_and(|s| s.parse::<Ipv4Addr>().is_ok()))
+            }),
+            Setting::NetworkProxy { .. } => v.as_array().is_some_and(|a| {
+                a.len() <= 3
+                    && a.iter()
+                        .all(|x| ["web", "secure_web", "socks"].iter().any(|k| x == k))
             }),
             Setting::PowerPlan => v.as_str().is_some_and(is_guid),
             Setting::EqualizerConfig => v.as_str().is_some_and(|s| s.len() <= 64 * 1024),
@@ -166,6 +182,9 @@ impl Setting {
                 } else {
                     Err("only automatic, Cloudflare, Google or Quad9 DNS can be proposed".into())
                 }
+            }
+            Setting::NetworkProxy { .. } if *v != json!([]) => {
+                Err("a proxy can only be turned off here".into())
             }
             Setting::PowerPlan => {
                 if [PLAN_BALANCED, PLAN_HIGH, PLAN_SAVER].contains(&v.as_str().unwrap_or("")) {
@@ -197,6 +216,13 @@ impl Setting {
                     Some((n, _)) => format!("{n} ({})", list.join(", ")),
                     None => list.join(", "),
                 }
+            }
+            (Setting::NetworkProxy { .. }, Value::Array(a)) => {
+                if a.is_empty() {
+                    return "Off".into();
+                }
+                let list: Vec<&str> = a.iter().filter_map(Value::as_str).collect();
+                format!("On ({})", list.join(", ").replace('_', " "))
             }
             (Setting::PowerPlan, Value::String(s)) => match s.as_str() {
                 PLAN_BALANCED => "Balanced".into(),
@@ -265,7 +291,7 @@ impl Action {
         match self {
             Action::Set { setting, .. } => setting.admin_reason(),
             Action::RestartService { .. } => {
-                Some("Windows only lets administrators restart services.")
+                Some("The system only lets administrators restart services.")
             }
             Action::ClearDnsCache => None,
         }
@@ -290,7 +316,7 @@ impl Action {
         let (title, exact, effects): (String, String, &str) = match self {
             Action::RestartService { service } => (
                 format!("Restart the {}", service.plain()),
-                format!("Restart service {}", service.windows_name()),
+                format!("Restart service {}", service.exact_name()),
                 match service {
                     Service::Audio => "Sound stops for a few seconds. Some apps may need reopening to play sound again.",
                     Service::Printing => "Printing pauses for a few seconds. Documents that are waiting may print again.",
@@ -300,7 +326,7 @@ impl Action {
             ),
             Action::ClearDnsCache => (
                 "Clear the saved list of website addresses".into(),
-                "ipconfig /flushdns".into(),
+                if cfg!(windows) { "ipconfig /flushdns" } else { "resolvectl flush-caches" }.into(),
                 "The first visit to each website may be slightly slower.",
             ),
             Action::Set { setting, value } => {
@@ -308,7 +334,16 @@ impl Action {
                 match setting {
                     Setting::SystemProxy => (
                         format!("Turn the proxy {}", if on { "on" } else { "off" }),
-                        format!("HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings, ProxyEnable = {}", on as u8),
+                        if cfg!(windows) {
+                            format!("HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings, ProxyEnable = {}", on as u8)
+                        } else {
+                            format!("org.gnome.system.proxy, mode = {}", if on { "manual" } else { "none" })
+                        },
+                        "If your workplace or college requires this proxy, its internal sites may stop opening until you undo this.",
+                    ),
+                    Setting::NetworkProxy { adapter } => (
+                        format!("Turn the proxy off for {adapter}"),
+                        format!("Proxies that are on for \"{adapter}\" = {}", setting.show(value)),
                         "If your workplace or college requires this proxy, its internal sites may stop opening until you undo this.",
                     ),
                     Setting::DnsServers { adapter } => (
@@ -318,7 +353,7 @@ impl Action {
                     ),
                     Setting::ServiceRunning { service } => (
                         format!("{} the {}", if on { "Start" } else { "Stop" }, service.plain()),
-                        format!("{} service {}", if on { "Start" } else { "Stop" }, service.windows_name()),
+                        format!("{} service {}", if on { "Start" } else { "Stop" }, service.exact_name()),
                         if on { "Nothing." } else { "Features that depend on this service stop working." },
                     ),
                     Setting::StartupApp { name } => (
@@ -378,10 +413,10 @@ impl Action {
 pub fn action_schema() -> Value {
     json!({
         "type": "object",
-        "description": "Exactly one action. Values: system_proxy bool; dns_servers list ([] = automatic, or [\"1.1.1.1\",\"1.0.0.1\"], [\"8.8.8.8\",\"8.8.4.4\"], [\"9.9.9.9\",\"149.112.112.112\"]) with adapter; service_running bool with service; startup_app bool with name; output_muted bool; output_volume 0-100; power_plan GUID; equalizer_config full file text using only Preamp, Channel, Copy and Filter lines.",
+        "description": "Exactly one action. Values: system_proxy bool; network_proxy [] with adapter (Mac only, when the proxy check names an adapter); dns_servers list ([] = automatic, or [\"1.1.1.1\",\"1.0.0.1\"], [\"8.8.8.8\",\"8.8.4.4\"], [\"9.9.9.9\",\"149.112.112.112\"]) with adapter; service_running bool with service; startup_app bool with name; output_muted bool; output_volume 0-100; power_plan GUID; equalizer_config full file text using only Preamp, Channel, Copy and Filter lines.",
         "properties": {
             "type": {"type": "string", "enum": ["set", "restart_service", "clear_dns_cache"]},
-            "setting": {"type": "string", "enum": ["system_proxy", "dns_servers", "service_running", "startup_app", "output_muted", "output_volume", "power_plan", "equalizer_config"]},
+            "setting": {"type": "string", "enum": ["system_proxy", "network_proxy", "dns_servers", "service_running", "startup_app", "output_muted", "output_volume", "power_plan", "equalizer_config"]},
             "service": {"type": "string", "enum": ["audio", "wifi", "dhcp", "printing", "bluetooth"]},
             "adapter": {"type": "string"},
             "name": {"type": "string"},

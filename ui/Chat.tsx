@@ -99,9 +99,7 @@ export function Chat({ c, practice, info, start, guard, settings }: Props) {
         <p className="hint">
           {practise
             ? "Practice mode uses a pretend PC. Your computer is not touched."
-            : info && !info.can_fix
-              ? "On this system I can find causes and guide you. Automatic fixes work on Windows for now."
-              : "I look for the cause first, and change nothing without your yes."}
+            : "I look for the cause first, and change nothing without your yes."}
         </p>
       </section>
     );
@@ -216,7 +214,7 @@ function Item({ e, c, guard, asking }: { e: CaseEvent; c: Case; guard: Guard; as
             <p>{e.text}</p>
             <ol>{e.steps.map((s) => <li key={s}>{s}</li>)}</ol>
           </div>
-          {e.open && <button className="fit" onClick={() => guard(api.openPlace(e.open!))}>Open in Windows settings</button>}
+          {e.open && <button className="fit" onClick={() => guard(api.openPlace(e.open!))}>Open the settings</button>}
           {asking && <Confirm c={c} guard={guard} repair={repair} />}
         </>
       );
@@ -293,7 +291,7 @@ function Proposal({ e, c, guard }: { e: Extract<CaseEvent, { kind: "proposal" }>
         {card.before !== card.after && <><dt>Now</dt><dd>{card.before}</dd><dt>After</dt><dd>{card.after}</dd></>}
         <dt>You may notice</dt><dd>{card.side_effects}</dd>
         <dt>Undo</dt><dd>{card.undo}</dd>
-        {card.admin_reason && <><dt>Permission</dt><dd>{card.admin_reason} Windows will ask you too.</dd></>}
+        {card.admin_reason && <><dt>Permission</dt><dd>{card.admin_reason} Your system may ask you too.</dd></>}
         <dt>Exact change</dt><dd><code>{card.exact}</code></dd>
       </dl>
       {card.risk === "strong" && <p className="warn"><ShieldAlert />{STRONG[e.proposal.action.type === "set" ? "set" : "other"]}</p>}

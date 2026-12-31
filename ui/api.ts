@@ -117,7 +117,6 @@ export interface Connection {
 export interface Info {
   settings: { connection: Connection | null };
   has_key: boolean;
-  can_fix: boolean;
   data_folder: string;
 }
 

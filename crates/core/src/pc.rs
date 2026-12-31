@@ -56,7 +56,7 @@ impl Check {
             Check::Performance => "Measuring processor, memory and storage use",
             Check::StartupApps => "Listing apps that open when you sign in",
             Check::DiskHealth => "Checking the health of your drives",
-            Check::RecentUpdates => "Looking at recent Windows updates",
+            Check::RecentUpdates => "Looking at recent system updates",
             Check::SystemErrors => "Reading recent system errors",
             Check::Battery => "Measuring how worn the battery is",
             Check::HardwareErrors => "Looking for crashes and hardware faults",

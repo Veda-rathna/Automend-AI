@@ -632,6 +632,7 @@ impl Pc for WindowsPc {
                 volume(d)?.GetMasterVolumeLevelScalar()
             })?)),
             Setting::PowerPlan => json!(power_plan(stop)?),
+            Setting::NetworkProxy { .. } => return Err(only_mac()),
             Setting::EqualizerConfig => json!(read_equalizer(stop)?),
         })
     }
@@ -673,6 +674,10 @@ impl Pc for WindowsPc {
             Action::Set { .. } => Err(PcError::Failed("not a one-time action".into())),
         }
     }
+}
+
+fn only_mac() -> PcError {
+    PcError::NotAvailable("this setting is only on a Mac".into())
 }
 
 fn percent(f: f32) -> u64 {
@@ -739,6 +744,7 @@ fn write_now(pc: &WindowsPc, setting: &Setting, expected: &Value, value: &Value)
                 volume(d)?.SetMasterVolumeLevelScalar(v, std::ptr::null())
             })?
         }
+        Setting::NetworkProxy { .. } => return Err(only_mac()),
         Setting::PowerPlan => {
             let mut c = hidden("powercfg.exe");
             c.args(["/setactive", value.as_str().unwrap_or("")]);

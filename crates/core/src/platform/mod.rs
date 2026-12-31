@@ -1,15 +1,15 @@
-//! Real PCs. Looks that work the same everywhere live here; Windows adds its
-//! own looks and is the only system with fixes in this version.
+//! Real PCs. Looks that work the same everywhere live here. Each system adds
+//! its own looks and fixes.
 
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(not(windows))]
+pub mod unix;
 #[cfg(windows)]
 pub mod windows;
 
-#[cfg(not(windows))]
-use crate::parts::Part;
 use crate::pc::*;
 use serde_json::{json, Value};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
@@ -21,58 +21,18 @@ pub fn this_pc() -> std::sync::Arc<dyn Pc> {
     #[cfg(windows)]
     return std::sync::Arc::new(windows::WindowsPc);
     #[cfg(not(windows))]
-    return std::sync::Arc::new(OtherPc);
+    return std::sync::Arc::new(unix::UnixPc);
 }
 
-/// macOS and Linux: looks only.
-#[cfg(not(windows))]
-pub struct OtherPc;
-
-#[cfg(not(windows))]
-impl Pc for OtherPc {
-    fn check(&self, check: &Check, stop: &Stop) -> PcResult<Value> {
-        if *check == Check::Specs {
-            #[cfg(target_os = "macos")]
-            return macos::specs(stop);
-            #[cfg(not(target_os = "macos"))]
-            return bounded(stop, Duration::from_secs(20), linux::specs);
-        }
-        common(check, None, stop).unwrap_or_else(|| {
-            Err(PcError::NotAvailable(
-                "this check works on Windows only for now".into(),
-            ))
-        })
+/// Opens a page of the system settings.
+pub fn open(place: crate::case::Place) -> PcResult<()> {
+    #[cfg(windows)]
+    {
+        windows::open(place);
+        Ok(())
     }
-    fn read(&self, _: &crate::action::Setting) -> PcResult<Value> {
-        Err(PcError::NotAvailable(
-            "fixes work on Windows only for now".into(),
-        ))
-    }
-    fn parts(&self, stop: &Stop) -> PcResult<Vec<Part>> {
-        #[cfg(target_os = "macos")]
-        return macos::parts(stop);
-        #[cfg(not(target_os = "macos"))]
-        bounded(stop, Duration::from_secs(20), linux::parts)
-    }
-    fn supports(&self, _: &crate::action::Action) -> bool {
-        false
-    }
-    fn write(
-        &self,
-        _: &crate::gate::Permit,
-        _: &crate::action::Setting,
-        _: &Value,
-        _: &Value,
-    ) -> PcResult<()> {
-        Err(PcError::NotAvailable(
-            "fixes work on Windows only for now".into(),
-        ))
-    }
-    fn run(&self, _: &crate::gate::Permit, _: &crate::action::Action) -> PcResult<()> {
-        Err(PcError::NotAvailable(
-            "fixes work on Windows only for now".into(),
-        ))
-    }
+    #[cfg(not(windows))]
+    unix::open(place)
 }
 
 /// Opens a web page in the user's own browser. Callers pass only addresses
@@ -134,7 +94,6 @@ pub(crate) fn bounded<T: Send + 'static>(
 }
 
 /// Runs one fixed program with a time limit. Never goes through a shell.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub(crate) fn run(mut cmd: Command, stop: &Stop, limit: Duration) -> PcResult<String> {
     use std::io::Read;
     let fail = |e: std::io::Error| PcError::Failed(e.to_string());
@@ -216,7 +175,7 @@ pub(crate) fn common(check: &Check, proxy: Option<String>, stop: &Stop) -> Optio
 
 /// Percent of its first capacity that a battery still holds. Drivers sometimes
 /// report nonsense, and then the answer is "unknown", never a guess.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn wear(design: u64, full: u64) -> Option<u64> {
     let p = (full * 100).checked_div(design)?;
     (3..=130).contains(&p).then(|| p.min(100))
