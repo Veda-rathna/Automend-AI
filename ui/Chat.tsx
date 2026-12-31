@@ -1,6 +1,7 @@
-import { ArrowUp, Check, FlaskConical, MapPin, ShieldAlert, Square, Undo2 } from "lucide-react";
+import { ArrowUp, Check, ChevronUp, FlaskConical, MapPin, Settings as Gear, ShieldAlert, Square, Undo2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, type Case, type CaseEvent, type Info, type ServiceCard, type Theory, type Verdict } from "./api";
+import { api, type Case, type CaseEvent, type Info, type SavedConnection, type ServiceCard, type Theory, type Verdict } from "./api";
+import { connectionName, isConnectionReady, isLocalProvider } from "./Settings";
 import { Fold, rupees, Sources, type Guard } from "./Shared";
 import { Text } from "./Text";
 
@@ -21,19 +22,29 @@ interface Props {
   c: Case | null;
   practice: boolean;
   info: Info | null;
+  refreshInfo: () => Promise<void>;
   start: (text: string, practice: boolean) => void;
   guard: Guard;
   settings: () => void;
 }
 
-export function Chat({ c, practice, info, start, guard, settings }: Props) {
+export function Chat({ c, practice, info, refreshInfo, start, guard, settings }: Props) {
   const [text, setText] = useState("");
   const [practise, setPractise] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [optimisticId, setOptimisticId] = useState<string | null | undefined>(undefined);
+  const [switchError, setSwitchError] = useState("");
+  const [onlineNotice, setOnlineNotice] = useState<string | null>(null);
+  const noticedRef = useRef<Set<string>>(new Set());
   const box = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const busy = c?.waiting === "nothing";
   const count = c?.events.length;
+  const inPractice = practise || practice;
 
   useLayoutEffect(() => {
     const t = box.current;
@@ -52,6 +63,26 @@ export function Chat({ c, practice, info, start, guard, settings }: Props) {
   useEffect(() => {
     if (!busy) setStopping(false);
   }, [busy]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [menuOpen]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const effective = optimisticId !== undefined ? optimisticId : (info?.active ?? null);
+    const activeIndex = effective === null
+      ? 0
+      : Math.max(0, (info?.connections.findIndex((x) => x.id === effective) ?? -1) + 1);
+    itemRefs.current[activeIndex]?.focus();
+    // Focus active row only when the menu opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menuOpen]);
 
   function submit(t: string) {
     if (!t.trim() || busy) return;
@@ -60,32 +91,198 @@ export function Chat({ c, practice, info, start, guard, settings }: Props) {
     else start(t, practise);
   }
 
-  const ai = info?.connections.find((c) => c.id === info.active) ?? null;
+  const effectiveId = optimisticId !== undefined ? optimisticId : (info?.active ?? null);
+  const ai = info?.connections.find((x) => x.id === effectiveId) ?? null;
+
+  async function pickAi(target: SavedConnection | null) {
+    setMenuOpen(false);
+    triggerRef.current?.focus();
+    if (target && !isConnectionReady(target)) {
+      settings();
+      return;
+    }
+    const targetId = target ? target.id : null;
+    if (targetId === (info?.active ?? null) && optimisticId === undefined) return;
+    setSwitchError("");
+    setOptimisticId(targetId);
+    try {
+      await api.selectConnection(targetId);
+      await refreshInfo();
+      if (target && !isLocalProvider(target.provider) && c && c.events.length > 0) {
+        if (!noticedRef.current.has(target.id)) {
+          noticedRef.current.add(target.id);
+          setOnlineNotice(connectionName(target));
+        }
+      } else {
+        setOnlineNotice(null);
+      }
+    } catch (e) {
+      setSwitchError(`Could not switch AI: ${String(e)}`);
+    } finally {
+      setOptimisticId(undefined);
+    }
+  }
+
+  function handleMenuKey(e: React.KeyboardEvent<HTMLDivElement>) {
+    const items = itemRefs.current.filter((x): x is HTMLButtonElement => x !== null);
+    if (items.length === 0) return;
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      items[(at + 1 + items.length) % items.length].focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(at - 1 + items.length) % items.length].focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      items[0].focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      items[items.length - 1].focus();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setMenuOpen(false);
+      triggerRef.current?.focus();
+    } else if (e.key === "Tab") {
+      setMenuOpen(false);
+    }
+  }
+
+  const connections = info?.connections ?? [];
+  const totalMenuItems = 1 + connections.length + 1;
+  itemRefs.current.length = totalMenuItems;
+
   const compose = (
-    <form className="compose" onSubmit={(e) => { e.preventDefault(); submit(text); }}>
-      <textarea ref={box} aria-label="Your message" rows={1} value={text} autoFocus
-        placeholder={c ? "Reply to AutoMend" : "Describe the problem in your own words"}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            submit(text);
-          }
-        }} />
-      <div className="tools">
-        {!c && (
-          <button type="button" className="chip" aria-pressed={practise} title="Try AutoMend on a pretend PC. Your computer is not touched."
-            onClick={() => setPractise(!practise)}><FlaskConical />Practice PC</button>
-        )}
-        <button type="button" className="model" title="Choose the AI" onClick={settings}>{practise || practice ? "No AI" : (ai?.model ?? "No AI")}</button>
-        {busy ? (
-          <button type="button" className="send stop" aria-label="Stop" title="Stop" disabled={stopping}
-            onClick={() => { setStopping(true); void api.stop(c.id); }}><Square /></button>
-        ) : (
-          <button className="send" aria-label={c ? "Send" : "Find the cause"} title={c ? "Send" : "Find the cause"} disabled={!text.trim()}><ArrowUp /></button>
-        )}
-      </div>
-    </form>
+    <div className="compose-wrap">
+      {onlineNotice && (
+        <div className="ai-notice" role="status">
+          <span>From now on, this conversation goes to {onlineNotice}. Personal details are removed first.</span>
+          <button type="button" className="icon" aria-label="Dismiss notice" onClick={() => setOnlineNotice(null)}><X /></button>
+        </div>
+      )}
+      {switchError && <p className="field-err" role="alert">{switchError}</p>}
+      <form className="compose" onSubmit={(e) => { e.preventDefault(); submit(text); }}>
+        <textarea ref={box} aria-label="Your message" rows={1} value={text} autoFocus
+          placeholder={c ? "Reply to AutoMend" : "Describe the problem in your own words"}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              submit(text);
+            }
+          }} />
+        <div className="tools">
+          {!c && (
+            <button type="button" className="chip" aria-pressed={practise} title="Try AutoMend on a pretend PC. Your computer is not touched."
+              onClick={() => { setPractise(!practise); setMenuOpen(false); }}><FlaskConical />Practice PC</button>
+          )}
+          <div className="picker" ref={pickerRef}>
+            {inPractice ? (
+              <button
+                type="button"
+                className="model still"
+                disabled
+                title="Practice PC uses built-in steps, never your AI."
+              >
+                No AI · Practice
+              </button>
+            ) : (
+              <>
+                <button
+                  ref={triggerRef}
+                  type="button"
+                  className="model"
+                  title={ai ? `${connectionName(ai)} · ${ai.model}` : "Choose which AI helps"}
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  aria-controls={menuOpen ? "ai-picker-menu" : undefined}
+                  onClick={() => setMenuOpen((o) => !o)}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setMenuOpen(true);
+                    }
+                  }}
+                >
+                  <span className="model-name">{ai ? ai.model : "No AI"}</span>
+                  <ChevronUp className={menuOpen ? "chev open" : "chev"} aria-hidden />
+                </button>
+                {menuOpen && (
+                  <div
+                    id="ai-picker-menu"
+                    className="picker-menu"
+                    role="menu"
+                    aria-label="Choose AI"
+                    onKeyDown={handleMenuKey}
+                  >
+                    <button
+                      ref={(el) => { itemRefs.current[0] = el; }}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={effectiveId === null}
+                      className="picker-item"
+                      onClick={() => void pickAi(null)}
+                    >
+                      <span className="picker-copy">
+                        <b>No AI</b>
+                        <small>Built-in steps, works offline</small>
+                      </span>
+                      {effectiveId === null && <Check className="picker-check" aria-hidden />}
+                    </button>
+                    {connections.map((conn, idx) => {
+                      const ready = isConnectionReady(conn);
+                      const checked = effectiveId === conn.id;
+                      const statusNote = conn.provider === "chat_gpt" && !conn.has_key
+                        ? "Signed out · Open Settings"
+                        : !ready
+                          ? "Needs a key · Open Settings"
+                          : conn.model;
+                      return (
+                        <button
+                          key={conn.id}
+                          ref={(el) => { itemRefs.current[idx + 1] = el; }}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={checked}
+                          className="picker-item"
+                          onClick={() => void pickAi(conn)}
+                        >
+                          <span className="picker-copy">
+                            <b>{connectionName(conn)}</b>
+                            <small className={ready ? "" : "warn-text"}>{statusNote}</small>
+                          </span>
+                          {checked && <Check className="picker-check" aria-hidden />}
+                        </button>
+                      );
+                    })}
+                    <div className="picker-sep" role="separator" />
+                    <button
+                      ref={(el) => { itemRefs.current[1 + connections.length] = el; }}
+                      type="button"
+                      role="menuitem"
+                      className="picker-item picker-manage"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        settings();
+                      }}
+                    >
+                      <Gear aria-hidden />
+                      <span>Add or manage AI</span>
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+          {busy ? (
+            <button type="button" className="send stop" aria-label="Stop" title="Stop" disabled={stopping}
+              onClick={() => { setStopping(true); void api.stop(c.id); }}><Square /></button>
+          ) : (
+            <button className="send" aria-label={c ? "Send" : "Find the cause"} title={c ? "Send" : "Find the cause"} disabled={!text.trim()}><ArrowUp /></button>
+          )}
+        </div>
+      </form>
+    </div>
   );
 
   if (!c) {

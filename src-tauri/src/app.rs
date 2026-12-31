@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -24,6 +24,7 @@ pub(crate) type Res<T> = Result<T, String>;
 struct Work {
     case: Case,
     brain: Box<dyn Brain>,
+    brain_gen: u64,
 }
 
 #[derive(Clone)]
@@ -32,6 +33,7 @@ struct Session {
     work: Arc<Mutex<Work>>,
     stop: Stop,
     busy: Arc<AtomicBool>,
+    practice: bool,
 }
 
 /// Stores AI API keys outside `settings.json`.
@@ -165,17 +167,89 @@ struct RemoveResult {
     told_openai: bool,
 }
 
-pub(crate) struct App {
-    pub(crate) root: PathBuf,
-    /// One parts reading at a time.
-    pub(crate) parts: Mutex<()>,
-    pub(crate) chatgpt: ChatGpt,
-    real: Arc<Engine>,
-    sessions: Mutex<HashMap<String, Session>>,
+#[cfg(test)]
+type BrainMaker = Arc<dyn Fn(Option<Connection>) -> Box<dyn Brain> + Send + Sync>;
+
+struct BrainSource {
+    chatgpt: Arc<ChatGpt>,
     settings: Mutex<Settings>,
     /// Keys that the system's password store refused to keep. Gone on exit.
     session_keys: Mutex<HashMap<String, String>>,
     key_store: Arc<dyn KeyStore>,
+    brain_gen: AtomicU64,
+    #[cfg(test)]
+    maker: Option<BrainMaker>,
+}
+
+impl BrainSource {
+    fn new(chatgpt: Arc<ChatGpt>, settings: Settings, key_store: Arc<dyn KeyStore>) -> Arc<Self> {
+        Arc::new(Self {
+            chatgpt,
+            settings: Mutex::new(settings),
+            session_keys: Mutex::default(),
+            key_store,
+            brain_gen: AtomicU64::new(1),
+            #[cfg(test)]
+            maker: None,
+        })
+    }
+
+    fn key(&self, c: &Connection) -> String {
+        if c.provider.local() {
+            return String::new();
+        }
+        let slot = App::slot(c);
+        lock(&self.session_keys)
+            .get(&slot)
+            .cloned()
+            .or_else(|| self.key_store.get(&slot))
+            .unwrap_or_default()
+    }
+
+    fn current_gen(&self) -> u64 {
+        self.brain_gen.load(Ordering::SeqCst)
+    }
+
+    fn bump_gen(&self) -> u64 {
+        let _guard = lock(&self.settings);
+        self.brain_gen.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn build_brain(&self, active: Option<Connection>) -> Box<dyn Brain> {
+        #[cfg(test)]
+        if let Some(maker) = &self.maker {
+            return maker(active);
+        }
+        match active {
+            Some(c) if c.provider == Provider::ChatGpt => match self.chatgpt.session() {
+                Some(s) => Box::new(AiBrain::with_chatgpt(c, s)),
+                None => Box::<Playbook>::default(),
+            },
+            Some(c) => {
+                let key = self.key(&c);
+                Box::new(AiBrain::new(c, key))
+            }
+            None => Box::<Playbook>::default(),
+        }
+    }
+
+    fn snapshot_brain(&self) -> (Box<dyn Brain>, u64) {
+        let (active, gen) = {
+            let s = lock(&self.settings);
+            (App::active_connection(&s), self.current_gen())
+        };
+        (self.build_brain(active), gen)
+    }
+}
+
+pub(crate) struct App {
+    pub(crate) root: PathBuf,
+    /// One parts reading at a time.
+    pub(crate) parts: Mutex<()>,
+    pub(crate) chatgpt: Arc<ChatGpt>,
+    real: Arc<Engine>,
+    sessions: Mutex<HashMap<String, Session>>,
+    brain_source: Arc<BrainSource>,
 }
 
 const BUSY: &str = "I'm still working on the last step.";
@@ -210,15 +284,7 @@ impl App {
     }
 
     fn key(&self, c: &Connection) -> String {
-        if c.provider.local() {
-            return String::new();
-        }
-        let slot = Self::slot(c);
-        lock(&self.session_keys)
-            .get(&slot)
-            .cloned()
-            .or_else(|| self.key_store.get(&slot))
-            .unwrap_or_default()
+        self.brain_source.key(c)
     }
 
     fn active_connection(settings: &Settings) -> Option<Connection> {
@@ -230,33 +296,17 @@ impl App {
             .cloned()
     }
 
-    fn brain(&self) -> Box<dyn Brain> {
-        let active = {
-            let s = lock(&self.settings);
-            Self::active_connection(&s)
-        };
-        match active {
-            Some(c) if c.provider == Provider::ChatGpt => match self.chatgpt.session() {
-                Some(s) => Box::new(AiBrain::with_chatgpt(c, s)),
-                None => Box::<Playbook>::default(),
-            },
-            Some(c) => {
-                let key = self.key(&c);
-                Box::new(AiBrain::new(c, key))
-            }
-            None => Box::<Playbook>::default(),
-        }
-    }
-
     fn persist_and_apply(&self, s: Settings) -> Res<()> {
         write_settings(&self.root, &s)?;
-        *lock(&self.settings) = s;
+        {
+            *lock(&self.brain_source.settings) = s;
+        }
         self.refresh_brains();
         Ok(())
     }
 
     fn info_inner(&self) -> Info {
-        let settings = lock(&self.settings).clone();
+        let settings = lock(&self.brain_source.settings).clone();
         let connections = settings
             .connections
             .iter()
@@ -309,15 +359,15 @@ impl App {
         }
         let mut kept = true;
         if !key.is_empty() && !c.provider.local() && c.provider != Provider::ChatGpt {
-            kept = self.key_store.set(&slot, key);
-            let mut keys = lock(&self.session_keys);
+            kept = self.brain_source.key_store.set(&slot, key);
+            let mut keys = lock(&self.brain_source.session_keys);
             if kept {
                 keys.remove(&slot);
             } else {
                 keys.insert(slot.clone(), key.to_string());
             }
         }
-        let mut s = lock(&self.settings).clone();
+        let mut s = lock(&self.brain_source.settings).clone();
         if let Some(existing) = s.connections.iter_mut().find(|x| Self::slot(x) == slot) {
             *existing = c;
         } else {
@@ -331,7 +381,7 @@ impl App {
     }
 
     fn select_connection_inner(&self, id: Option<String>) -> Res<()> {
-        let mut s = lock(&self.settings).clone();
+        let mut s = lock(&self.brain_source.settings).clone();
         if let Some(ref target) = id {
             if !s.connections.iter().any(|c| Self::slot(c) == *target) {
                 return Err("That AI connection could not be found.".into());
@@ -342,13 +392,13 @@ impl App {
     }
 
     fn remove_connection_inner(&self, id: String) -> Res<RemoveResult> {
-        let mut s = lock(&self.settings).clone();
+        let mut s = lock(&self.brain_source.settings).clone();
         let Some(idx) = s.connections.iter().position(|c| Self::slot(c) == id) else {
             return Err("That AI connection could not be found.".into());
         };
         let removed = s.connections.remove(idx);
-        lock(&self.session_keys).remove(&id);
-        self.key_store.delete(&id);
+        lock(&self.brain_source.session_keys).remove(&id);
+        self.brain_source.key_store.delete(&id);
         let told_openai = if removed.provider == Provider::ChatGpt {
             self.chatgpt.sign_out_account()
         } else {
@@ -368,7 +418,7 @@ impl App {
     /// After signing out, the app goes on without AI while keeping the entry
     /// so Settings shows it as signed out.
     pub(crate) fn chatgpt_gone(&self) -> Res<()> {
-        let mut s = lock(&self.settings).clone();
+        let mut s = lock(&self.brain_source.settings).clone();
         let used = Self::active_connection(&s).is_some_and(|c| c.provider == Provider::ChatGpt);
         if used {
             s.active = None;
@@ -377,12 +427,16 @@ impl App {
         Ok(())
     }
 
-    /// Open conversations pick up the new AI. Busy ones keep the old one.
+    /// Idle conversations pick up the new AI immediately. Busy ones finish the
+    /// current step on the old AI, then swap on their next action via `brain_gen`.
     pub(crate) fn refresh_brains(&self) {
+        self.brain_source.bump_gen();
         for s in lock(&self.sessions).values() {
-            if Arc::ptr_eq(&s.engine, &self.real) {
+            if !s.practice {
                 if let Ok(mut w) = s.work.try_lock() {
-                    w.brain = self.brain();
+                    let (brain, gen) = self.brain_source.snapshot_brain();
+                    w.brain = brain;
+                    w.brain_gen = gen;
                 }
             }
         }
@@ -398,14 +452,17 @@ impl App {
             .case(id)
             .map_err(|_| "This conversation could not be opened.".to_string())?;
         self.real.interrupted(&mut case);
+        let (brain, brain_gen) = self.brain_source.snapshot_brain();
         let s = Session {
             engine: self.real.clone(),
             work: Arc::new(Mutex::new(Work {
                 case,
-                brain: self.brain(),
+                brain,
+                brain_gen,
             })),
             stop: Stop::default(),
             busy: Arc::default(),
+            practice: false,
         };
         lock(&self.sessions).insert(id.into(), s.clone());
         Ok(s)
@@ -420,9 +477,18 @@ impl App {
             return Err(BUSY.into());
         }
         s.stop.clear();
+        let brain_source = self.brain_source.clone();
         std::thread::spawn(move || {
             let _free = Free(&s.busy);
-            let ended = catch_unwind(AssertUnwindSafe(|| f(&s, &mut lock(&s.work))));
+            let ended = catch_unwind(AssertUnwindSafe(|| {
+                let mut w = lock(&s.work);
+                if !s.practice && w.brain_gen != brain_source.current_gen() {
+                    let (brain, gen) = brain_source.snapshot_brain();
+                    w.brain = brain;
+                    w.brain_gen = gen;
+                }
+                f(&s, &mut w);
+            }));
             if ended.is_err() {
                 s.engine.interrupted(&mut lock(&s.work).case);
             }
@@ -438,7 +504,7 @@ fn start_case(app: AppHandle, state: State<App>, text: String, practice: bool) -
         return Err("Please describe the problem.".into());
     }
     let case = Case::new(text);
-    let (engine, brain): (_, Box<dyn Brain>) = if practice {
+    let (engine, brain, brain_gen): (_, Box<dyn Brain>, u64) = if practice {
         let fault = match area(text) {
             Area::Internet => Fault::DeadProxy,
             Area::Slow | Area::Storage => Fault::FailingDrive,
@@ -450,9 +516,10 @@ fn start_case(app: AppHandle, state: State<App>, text: String, practice: bool) -
         let dir = state.root.join("practice").join(&case.id);
         let e = engine(&app, Arc::new(SimPc::new(fault)), dir).map_err(|e| e.to_string())?;
         // Practice never spends the user's AI credit.
-        (e, Box::<Playbook>::default())
+        (e, Box::<Playbook>::default(), 0)
     } else {
-        (state.real.clone(), state.brain())
+        let (brain, gen) = state.brain_source.snapshot_brain();
+        (state.real.clone(), brain, gen)
     };
     let id = case.id.clone();
     let s = Session {
@@ -460,9 +527,11 @@ fn start_case(app: AppHandle, state: State<App>, text: String, practice: bool) -
         work: Arc::new(Mutex::new(Work {
             case: case.clone(),
             brain,
+            brain_gen,
         })),
         stop: Stop::default(),
         busy: Arc::default(),
+        practice,
     };
     lock(&state.sessions).insert(id.clone(), s);
     state.act(&id, |s, w| {
@@ -640,15 +709,15 @@ pub fn run() {
                 .ok()
                 .map(|b| parse_settings(&b))
                 .unwrap_or_default();
+            let chatgpt = Arc::new(ChatGpt::open(root.clone()));
+            let brain_source = BrainSource::new(chatgpt.clone(), settings, Arc::new(OsKeyStore));
             app.manage(App {
-                chatgpt: ChatGpt::open(root.clone()),
+                chatgpt,
                 root,
                 parts: Mutex::default(),
                 real,
                 sessions: Mutex::default(),
-                settings: Mutex::new(settings),
-                session_keys: Mutex::default(),
-                key_store: Arc::new(OsKeyStore),
+                brain_source,
             });
             Ok(())
         })
@@ -736,15 +805,15 @@ mod tests {
             store,
             |_| {},
         ));
+        let chatgpt = Arc::new(ChatGpt::open(dir.to_path_buf()));
+        let brain_source = BrainSource::new(chatgpt.clone(), Settings::default(), key_store);
         App {
-            chatgpt: ChatGpt::open(dir.to_path_buf()),
+            chatgpt,
             root: dir.to_path_buf(),
             parts: Mutex::default(),
             real,
             sessions: Mutex::default(),
-            settings: Mutex::new(Settings::default()),
-            session_keys: Mutex::default(),
-            key_store,
+            brain_source,
         }
     }
 
@@ -859,7 +928,7 @@ mod tests {
         assert!(res.told_openai);
         assert!(app.info_inner().active.is_none());
         assert!(ks.get(&openai.id).is_none());
-        assert!(!lock(&app.session_keys).contains_key(&openai.id));
+        assert!(!lock(&app.brain_source.session_keys).contains_key(&openai.id));
     }
 
     #[test]
@@ -887,6 +956,276 @@ mod tests {
         assert!(!disk.contains("gem-temp-key"));
 
         app.remove_connection_inner(saved.id.clone()).unwrap();
-        assert!(!lock(&app.session_keys).contains_key(&saved.id));
+        assert!(!lock(&app.brain_source.session_keys).contains_key(&saved.id));
+    }
+
+    struct TaggedBrain {
+        tag: String,
+        used: Arc<Mutex<Vec<String>>>,
+        enter_tx: Option<std::sync::mpsc::Sender<()>>,
+        release_rx: Option<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl Brain for TaggedBrain {
+        fn next(
+            &mut self,
+            _case: &mut Case,
+            _stop: &Stop,
+        ) -> Result<automend_core::engine::Step, String> {
+            lock(&self.used).push(self.tag.clone());
+            if let Some(tx) = self.enter_tx.take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = self.release_rx.take() {
+                let _ = rx.recv_timeout(std::time::Duration::from_secs(5));
+            }
+            Ok(automend_core::engine::Step::Ask {
+                question: format!("from {}", self.tag),
+            })
+        }
+
+        fn observe(&mut self, _result: serde_json::Value) {}
+        fn user(&mut self, _text: &str) {}
+    }
+
+    #[test]
+    fn busy_session_picks_up_new_ai_on_next_action() {
+        let dir = tempfile::tempdir().unwrap();
+        let ks = MemKeyStore::new(false);
+        let store = Arc::new(Store::open(dir.path().to_path_buf()).unwrap());
+        let real = Arc::new(Engine::new(
+            Arc::new(SimPc::new(Fault::None)),
+            store,
+            |_| {},
+        ));
+        let chatgpt = Arc::new(ChatGpt::open(dir.path().to_path_buf()));
+        let used: Arc<Mutex<Vec<String>>> = Arc::default();
+        let used2 = used.clone();
+        let brain_source = BrainSource {
+            chatgpt: chatgpt.clone(),
+            settings: Mutex::new(Settings::default()),
+            session_keys: Mutex::default(),
+            key_store: ks,
+            brain_gen: AtomicU64::new(1),
+            maker: Some(Arc::new(move |active| {
+                let tag = active.map(|c| c.model).unwrap_or_else(|| "none".into());
+                Box::new(TaggedBrain {
+                    tag,
+                    used: used2.clone(),
+                    enter_tx: None,
+                    release_rx: None,
+                })
+            })),
+        };
+        let brain_source = Arc::new(brain_source);
+        let app = App {
+            chatgpt,
+            root: dir.path().to_path_buf(),
+            parts: Mutex::default(),
+            real: real.clone(),
+            sessions: Mutex::default(),
+            brain_source: brain_source.clone(),
+        };
+
+        let first = app
+            .save_connection_inner(
+                Connection {
+                    provider: Provider::Ollama,
+                    model: "brain-one".into(),
+                    url: String::new(),
+                },
+                String::new(),
+                true,
+            )
+            .unwrap();
+        let second = app
+            .save_connection_inner(
+                Connection {
+                    provider: Provider::LmStudio,
+                    model: "brain-two".into(),
+                    url: String::new(),
+                },
+                String::new(),
+                false,
+            )
+            .unwrap();
+        app.select_connection_inner(Some(first.id)).unwrap();
+
+        let (enter_tx, enter_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let case = Case::new("Slow computer");
+        let id = case.id.clone();
+        let start_gen = brain_source.current_gen();
+        lock(&app.sessions).insert(
+            id.clone(),
+            Session {
+                engine: real,
+                work: Arc::new(Mutex::new(Work {
+                    case,
+                    brain: Box::new(TaggedBrain {
+                        tag: "brain-one".into(),
+                        used: used.clone(),
+                        enter_tx: Some(enter_tx),
+                        release_rx: Some(release_rx),
+                    }),
+                    brain_gen: start_gen,
+                })),
+                stop: Stop::default(),
+                busy: Arc::default(),
+                practice: false,
+            },
+        );
+
+        // Step 1 starts on brain-one and blocks while holding the session lock.
+        app.act(&id, |s, w| {
+            s.engine.run(&mut w.case, w.brain.as_mut(), &s.stop)
+        })
+        .unwrap();
+        enter_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+
+        // Switch AI while Step 1 is busy.
+        app.select_connection_inner(Some(second.id)).unwrap();
+
+        // Release Step 1 and wait for the session to become idle.
+        release_tx.send(()).unwrap();
+        let s = app.session(&id).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while s.busy.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!s.busy.load(Ordering::SeqCst));
+
+        // Step 2 must pick up brain-two even though try_lock skipped it earlier.
+        app.act(&id, |s, w| {
+            s.engine
+                .message(&mut w.case, w.brain.as_mut(), "next message", &s.stop)
+        })
+        .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while s.busy.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(lock(&used).as_slice(), &["brain-one", "brain-two"]);
+    }
+
+    #[test]
+    fn waiting_approval_survives_ai_switch_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let ks = MemKeyStore::new(false);
+        let pc = Arc::new(SimPc::new(Fault::Muted));
+        let store = Arc::new(Store::open(dir.path().to_path_buf()).unwrap());
+        let real = Arc::new(Engine::new(pc.clone(), store, |_| {}));
+        let chatgpt = Arc::new(ChatGpt::open(dir.path().to_path_buf()));
+        let brain_source = BrainSource::new(chatgpt.clone(), Settings::default(), ks);
+        let app = App {
+            chatgpt,
+            root: dir.path().to_path_buf(),
+            parts: Mutex::default(),
+            real: real.clone(),
+            sessions: Mutex::default(),
+            brain_source: brain_source.clone(),
+        };
+
+        let one = app
+            .save_connection_inner(
+                Connection {
+                    provider: Provider::Ollama,
+                    model: "model-a".into(),
+                    url: String::new(),
+                },
+                String::new(),
+                true,
+            )
+            .unwrap();
+        let two = app
+            .save_connection_inner(
+                Connection {
+                    provider: Provider::LmStudio,
+                    model: "model-b".into(),
+                    url: String::new(),
+                },
+                String::new(),
+                false,
+            )
+            .unwrap();
+        app.select_connection_inner(Some(one.id)).unwrap();
+
+        let mut case = Case::new("There is no sound");
+        let mut pb = Playbook::default();
+        real.run(&mut case, &mut pb, &Stop::default());
+        assert_eq!(case.waiting, automend_core::case::Waiting::Approval);
+        let before = case.events.iter().rev().find_map(|e| match e {
+            automend_core::case::Event::Proposal {
+                proposal,
+                answer: None,
+                ..
+            } => Some((**proposal).clone()),
+            _ => None,
+        });
+        let before = before.expect("proposal is waiting");
+
+        let id = case.id.clone();
+        let (brain, gen) = brain_source.snapshot_brain();
+        lock(&app.sessions).insert(
+            id.clone(),
+            Session {
+                engine: real.clone(),
+                work: Arc::new(Mutex::new(Work {
+                    case,
+                    brain,
+                    brain_gen: gen,
+                })),
+                stop: Stop::default(),
+                busy: Arc::default(),
+                practice: false,
+            },
+        );
+
+        // Switch AI while the approval card is waiting.
+        app.select_connection_inner(Some(two.id)).unwrap();
+
+        let s = app.session(&id).unwrap();
+        {
+            let mut guard = lock(&s.work);
+            let w = &mut *guard;
+            assert_eq!(w.case.waiting, automend_core::case::Waiting::Approval);
+            let after = w
+                .case
+                .events
+                .iter()
+                .rev()
+                .find_map(|e| match e {
+                    automend_core::case::Event::Proposal {
+                        proposal,
+                        answer: None,
+                        ..
+                    } => Some((**proposal).clone()),
+                    _ => None,
+                })
+                .expect("proposal still waiting");
+            assert_eq!(after.id, before.id);
+            assert_eq!(after.fingerprint, before.fingerprint);
+            assert_eq!(after.card, before.card);
+
+            // Wrong fingerprint still does nothing.
+            real.approve(&mut w.case, w.brain.as_mut(), "wrong-fp", &Stop::default());
+            assert_eq!(pc.write_count(), 0);
+            assert_eq!(w.case.waiting, automend_core::case::Waiting::Approval);
+
+            // Original fingerprint applies that exact change.
+            real.approve(
+                &mut w.case,
+                w.brain.as_mut(),
+                &before.fingerprint,
+                &Stop::default(),
+            );
+            assert_eq!(pc.write_count(), 1);
+            assert_eq!(
+                pc.peek(&automend_core::action::Setting::OutputMuted),
+                serde_json::json!(false)
+            );
+        }
     }
 }

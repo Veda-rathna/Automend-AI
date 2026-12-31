@@ -651,17 +651,80 @@ impl Brain for AiBrain {
     }
 }
 
-/// First message. For a case that is reopened, it carries what is known.
+/// First message. For a case that is reopened or switched to another AI, it
+/// carries what was already measured, tried, declined, guided, or ruled out.
+/// Flows through `self.flush(case)`, which redacts personal details first.
 fn opening(case: &Case) -> String {
     let mut s = format!("The user says: {}", case.reported.join("\n"));
-    if !case.theories.is_empty() || !case.readings.is_empty() {
-        let readings: Vec<_> = case.readings.iter().rev().take(8).rev().collect();
+    let readings: Vec<_> = case.readings.iter().rev().take(8).rev().collect();
+    let mut declined = vec![];
+    let mut applied = vec![];
+    let mut undone = vec![];
+    let mut guides = vec![];
+    let mut verdicts = vec![];
+    for e in &case.events {
+        match e {
+            Event::Proposal {
+                proposal,
+                answer: Some(false),
+                ..
+            } => declined.push(json!({
+                "title": proposal.card.title,
+                "exact": proposal.card.exact,
+            })),
+            Event::Applied {
+                title,
+                before,
+                after,
+                measured,
+                ..
+            } => applied.push(json!({
+                "title": title,
+                "before": before,
+                "after": after,
+                "measured": measured,
+            })),
+            Event::Undone { title } => undone.push(title.as_str()),
+            Event::Guide { text, steps, .. } => guides.push(json!({"text": text, "steps": steps})),
+            Event::Verdict { verdict, text } => {
+                verdicts.push(json!({"verdict": verdict, "text": text}))
+            }
+            _ => {}
+        }
+    }
+    let has_history = !case.theories.is_empty()
+        || !readings.is_empty()
+        || !declined.is_empty()
+        || !applied.is_empty()
+        || !undone.is_empty()
+        || !guides.is_empty()
+        || !verdicts.is_empty();
+    if has_history {
         s.push_str(&format!(
-            "\n[Earlier in this case. Theories: {}. Latest readings: {}. Changes made: {}.]",
+            "\n[Earlier in this case. Theories: {}. Latest readings: {}. Changes made: {}.",
             json!(case.theories),
             json!(readings),
             case.changes.len()
         ));
+        if !declined.is_empty() {
+            s.push_str(&format!(
+                " Declined fixes (do not propose again): {}.",
+                json!(declined)
+            ));
+        }
+        if !applied.is_empty() {
+            s.push_str(&format!(" Applied fixes: {}.", json!(applied)));
+        }
+        if !undone.is_empty() {
+            s.push_str(&format!(" Undone fixes: {}.", json!(undone)));
+        }
+        if !guides.is_empty() {
+            s.push_str(&format!(" Guides already given: {}.", json!(guides)));
+        }
+        if !verdicts.is_empty() {
+            s.push_str(&format!(" Verdicts already given: {}.", json!(verdicts)));
+        }
+        s.push(']');
     }
     s
 }
@@ -712,5 +775,107 @@ mod tests {
             json!({"action": {"type": "run", "command": "x"}})
         )
         .is_err());
+    }
+
+    #[test]
+    fn opening_carries_tried_and_ruled_out_with_redaction() {
+        use crate::action::{Action, Card, Risk, Setting};
+        use crate::gate::Proposal;
+
+        let mut case = Case::new("My laptop belonging to Alice won't browse");
+        case.theories.push(Theory {
+            id: "bad-dns".into(),
+            text: "DNS was misconfigured for contact@example.com".into(),
+            evidence_for: vec!["Timeout".into()],
+            evidence_against: vec!["Resetting DNS did not help".into()],
+            state: TheoryState::Wrong,
+        });
+        case.readings.push(Reading {
+            check: Check::Internet,
+            time: 100,
+            round: 0,
+            value: Some(json!({"apps_can_browse": false, "mac": "AA-BB-CC-11-22-33"})),
+            error: None,
+        });
+        case.events.push(Event::Proposal {
+            proposal: Box::new(Proposal {
+                id: "p1".into(),
+                case_id: case.id.clone(),
+                action: Action::Set {
+                    setting: Setting::SystemProxy,
+                    value: json!(false),
+                },
+                expected: json!(true),
+                card: Card {
+                    title: "Turn off proxy".into(),
+                    exact: "Set SystemProxy to false for Alice".into(),
+                    before: "On".into(),
+                    after: "Off".into(),
+                    side_effects: "Direct access".into(),
+                    undo: "Turn proxy on".into(),
+                    risk: Risk::Normal,
+                    admin_reason: None,
+                },
+                fingerprint: "fp1".into(),
+            }),
+            why: "proxy dead".into(),
+            workaround: false,
+            answer: Some(false),
+        });
+        case.events.push(Event::Applied {
+            change_id: "c1".into(),
+            title: "Turn off mute".into(),
+            before: "Muted".into(),
+            after: "Not muted".into(),
+            measured: None,
+        });
+        case.events.push(Event::Undone {
+            title: "Turn off mute".into(),
+        });
+        case.events.push(Event::Guide {
+            text: "Try restarting router for contact@example.com".into(),
+            steps: vec!["Unplug 30 seconds".into()],
+            open: None,
+        });
+
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let captured2 = captured.clone();
+        let mut brain = AiBrain::with_sender(
+            Connection {
+                provider: Provider::OpenAi,
+                model: "test-model".into(),
+                url: String::new(),
+            },
+            Redactor::new(vec![("Alice".into(), "[user]")]),
+            move |body| {
+                *captured2.lock().unwrap() = body.to_string();
+                Ok(
+                    json!({"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "Checking something else."}}]}),
+                )
+            },
+        );
+        let _ = brain.next(&mut case, &Stop::default()).unwrap();
+        let sent = captured.lock().unwrap().clone();
+        assert!(sent.contains("bad-dns"), "{sent}");
+        assert!(sent.contains("Resetting DNS did not help"), "{sent}");
+        assert!(
+            sent.contains("Declined fixes (do not propose again)"),
+            "{sent}"
+        );
+        assert!(sent.contains("Turn off proxy"), "{sent}");
+        assert!(sent.contains("Applied fixes"), "{sent}");
+        assert!(sent.contains("Undone fixes"), "{sent}");
+        assert!(sent.contains("Guides already given"), "{sent}");
+        assert!(sent.contains("Unplug 30 seconds"), "{sent}");
+
+        // Personal info must never appear in outbound payload or case.sent.
+        for hay in [&sent, &case.sent.join("\n")] {
+            assert!(!hay.to_lowercase().contains("alice"), "{hay}");
+            assert!(!hay.contains("contact@example.com"), "{hay}");
+            assert!(!hay.contains("AA-BB-CC-11-22-33"), "{hay}");
+            assert!(hay.contains("[user]"), "{hay}");
+            assert!(hay.contains("[email]"), "{hay}");
+            assert!(hay.contains("[hardware address]"), "{hay}");
+        }
     }
 }

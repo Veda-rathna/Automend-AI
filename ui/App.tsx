@@ -150,6 +150,7 @@ export function App() {
       <main>
         {view === "chat" && (
           <Chat key={open ?? "new"} c={current} practice={!!open && practice.has(open)} info={info}
+            refreshInfo={() => api.info().then(setInfo)}
             start={(t, p) => guard(start(t, p))} guard={guard} settings={() => go("settings")} />
         )}
         {view === "parts" && <Parts guard={guard} />}
