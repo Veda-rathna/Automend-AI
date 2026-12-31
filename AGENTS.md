@@ -85,7 +85,6 @@ To see the app work without touching the computer, tick "Use a practice PC" on t
 ## Style
 
 - Design: a quiet workshop in steel and petrol, with one yellow job tag. Yellow means only "it is your turn". Never use it for anything else.
-
 - Prefer the smallest clear solution. Do not add a dependency or option without a need.
 - App text: short sentences, no jargon, no blame. A button says exactly what it does.
 - Commit messages say what changed and why.

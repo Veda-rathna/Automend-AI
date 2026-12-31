@@ -541,7 +541,8 @@ fn write_now(pc: &WindowsPc, setting: &Setting, expected: &Value, value: &Value)
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect();
-            ps("if($env:AM_VALUE){Set-DnsClientServerAddress -InterfaceAlias ([WildcardPattern]::Escape($env:AM_NAME)) -ServerAddresses ($env:AM_VALUE -split ',')}else{Set-DnsClientServerAddress -InterfaceAlias ([WildcardPattern]::Escape($env:AM_NAME)) -ResetServerAddresses}",
+            // By number, because this command treats a name as a search pattern.
+            ps("$i=(Get-NetAdapter -Physical | Where-Object {$_.Name -eq $env:AM_NAME}).ifIndex; if(-not $i){throw 'no such network adapter'}; if($env:AM_VALUE){Set-DnsClientServerAddress -InterfaceIndex $i -ServerAddresses ($env:AM_VALUE -split ',')}else{Set-DnsClientServerAddress -InterfaceIndex $i -ResetServerAddresses}",
                 &[("AM_NAME", adapter), ("AM_VALUE", &servers.join(","))], stop)?;
         }
         Setting::ServiceRunning { service } => {
