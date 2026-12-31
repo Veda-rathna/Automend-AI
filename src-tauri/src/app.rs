@@ -198,7 +198,7 @@ fn start_case(app: AppHandle, state: State<App>, text: String, practice: bool) -
     let case = Case::new(text);
     let (engine, brain): (_, Box<dyn Brain>) = if practice {
         let fault = match area(text) {
-            Area::Internet => Fault::ProxyAndDns,
+            Area::Internet => Fault::DeadProxy,
             Area::Slow | Area::Storage => Fault::FailingDrive,
             Area::Battery => Fault::WornBattery,
             Area::Crash => Fault::Crashes,

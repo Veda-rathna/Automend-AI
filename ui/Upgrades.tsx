@@ -4,7 +4,7 @@ import { api, type Advice, type MakerFacts, type Specs } from "./api";
 import { rupees, Sources, type Guard } from "./Shared";
 
 const FIT = { yes: "Fits", no: "Doesn't fit", cant_confirm: "Check first", not_needed: "Not needed" };
-const MONEY = { fits: "Within your budget.", tight: "Only the cheapest offers are within your budget.", too_much: "More than your budget." };
+const MONEY = { fits: "Every shop I looked at has one within your budget.", tight: "Only the cheapest offers are within your budget.", too_much: "More than your budget." };
 const EXAMPLES = ["I have ₹10,000", "Will 16 GB of RAM work?", "Can I put in an RTX 4090?"];
 
 export function Upgrades({ guard }: { guard: Guard }) {

@@ -1,42 +1,67 @@
 <div align="center">
 
-<img src="docs/images/icon.png" width="96" alt="">
+<img src="docs/images/hero.webp" width="100%" alt="AutoMend. Tell it what's wrong. It finds out why. Computer repair in plain words, and nothing changes without your yes.">
 
-# AutoMend
+<br>
 
-**Finds out what's wrong with your computer, and fixes it only with your permission.**
+<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.1.0/AutoMend-Windows-setup.exe"><img src="docs/images/download-windows.png" width="225" alt="Download for Windows 10 and 11"></a>&nbsp;
+<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.1.0/AutoMend-Mac-Apple-silicon.dmg"><img src="docs/images/download-mac.png" width="225" alt="Download for Mac with an M1 chip or newer"></a>&nbsp;
+<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.1.0/AutoMend-Linux.deb"><img src="docs/images/download-linux.png" width="225" alt="Download for Ubuntu, Debian and Mint"></a>
+
+[Other Linux and checksums](https://github.com/Veda-rathna/Automend-AI/releases/tag/v0.1.0) · [How it works](#how-it-works) · [Safety](#how-it-keeps-you-safe) · [AI is optional](#ai-is-optional) · [Contribute](#contribute)
 
 [![CI](https://github.com/Veda-rathna/Automend-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/Veda-rathna/Automend-AI/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2f8f63.svg)](LICENSE)
-![Windows, macOS and Linux](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-3a3a38)
-
-[What it does](#what-it-does) · [Safety](#how-it-keeps-you-safe) · [Get started](#get-started) · [AI is optional](#ai-is-optional) · [Contribute](#contribute)
-
-<img src="docs/images/approval.png" width="820" alt="AutoMend found a dead proxy and asks before turning it off. The card shows the current state, the new state, side effects, undo and the exact change.">
 
 </div>
 
-AutoMend is a free desktop app for people who don't want to learn about computers. You say "my internet is not working" in your own words. AutoMend measures, explains the cause in plain language, and asks before it changes anything. If the fix doesn't help, it puts the setting back and looks for another cause.
+AutoMend is a free desktop app for people who don't want to learn about computers. You say "my internet is not working" in your own words. It measures, explains the cause in plain language, and asks before it changes anything. If the fix doesn't help, it puts the setting back and looks for another cause.
 
 > [!NOTE]
-> This is an early version. The installers are not signed yet, so Windows and macOS show a warning. Try the **Practice PC** first: it is a pretend computer, and yours is not touched.
+> This is an early version. It passes its automatic tests on all three systems, but it has not been tried on real laptops yet. The installers are not signed, so Windows and macOS show a warning about an unknown developer. Try the **Practice PC** first: it is a pretend computer, and yours is not touched.
 
-## What it does
-
-- **Repairs step by step.** It checks, explains, asks, fixes, and checks again until you say it works.
-- **Tells software from hardware.** You learn whether you can fix it at home or need a service center.
-- **Helps you get a fair repair.** You see the brand's official service page, shops near you, and a price range in rupees with its sources and dates.
-- **Notices swapped parts.** Make a locked record before a repair. Afterwards you see which parts are the same, different, or can't be told. It never guesses.
-- **Checks an upgrade before you buy.** Say "I have ₹3,000" and see what helps this PC most. It says yes only when the maker's own page confirms that a part fits.
-- **Works offline.** Built-in steps cover common problems without any AI.
+## How it works
 
 <div align="center">
-<img src="docs/images/service.png" width="820" alt="A worn battery: the card shows a price range in rupees, a warranty reminder, the official service page and a map search.">
-<br><br>
-<img src="docs/images/parts.png" width="820" alt="An example parts check: the storage drive is different, memory and motherboard are the same, and for the battery it can't tell.">
+<img src="docs/images/demo.gif" width="860" alt="Four steps on the practice PC. You say your internet is not working. AutoMend finds a dead proxy and asks before turning it off. It tests again, and websites open. You confirm that it is solved.">
 </div>
 
-### What works on which system
+## More than quick fixes
+
+<table>
+<tr>
+<td width="55%"><img src="docs/images/service.png" alt="A worn battery: a price range in rupees, a warranty reminder, the official service page and a map search."></td>
+<td>
+
+### Know when it needs a repair shop
+
+It tells you if the fault is in the software or the hardware. For hardware you get the brand's official service page, shops near you, and a price range in rupees with its sources and dates.
+
+</td>
+</tr>
+<tr>
+<td><img src="docs/images/parts.png" alt="An example parts check: the storage drive is different, the memory and motherboard are the same, and for the battery it can't tell."></td>
+<td>
+
+### See if a part was swapped
+
+Make a locked record before you hand over your laptop. Compare it afterwards. Each part is the same, different, or "can't tell". It never guesses.
+
+</td>
+</tr>
+<tr>
+<td><img src="docs/images/upgrade.png" alt="With a budget of 10,000 rupees, an SSD fits. It shows prices and what to check before buying."></td>
+<td>
+
+### Buy an upgrade that fits
+
+Say "I have ₹10,000" and see what helps your PC most. It confirms a part only from what the PC reports or the maker's own page.
+
+</td>
+</tr>
+</table>
+
+## What works on which system
 
 | | Windows | macOS, Linux |
 |---|:---:|:---:|
@@ -66,9 +91,9 @@ Next: signed installers, automatic updates and a phone app. See [the plan](docs/
 | **You close the case** | Only you can mark a problem as solved. |
 | **Private by default** | Names and similar details are removed before anything goes to an online AI, and you can see what was sent. |
 
-## Get started
+## Build it yourself
 
-There is no public release yet. You can build AutoMend yourself with [Rust](https://rustup.rs), [Node 22](https://nodejs.org) and the [Tauri requirements](https://v2.tauri.app/start/prerequisites/):
+You need [Rust](https://rustup.rs), [Node 22](https://nodejs.org) and the [Tauri requirements](https://v2.tauri.app/start/prerequisites/):
 
 ```sh
 git clone https://github.com/Veda-rathna/Automend-AI.git
