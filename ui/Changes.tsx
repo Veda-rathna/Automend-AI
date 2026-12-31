@@ -17,12 +17,12 @@ export function Changes({ guard }: { guard: (work: Promise<unknown>) => Promise<
   }
 
   return (
-    <section className="page">
+    <section className="page"><div>
       <h1>Changes and undo</h1>
       <p>Everything AutoMend has changed on this computer. If a setting was changed again later, undo leaves the newer one alone.</p>
-      {list?.length === 0 && <p className="quiet">No changes so far.</p>}
-      <ul className="changes">
-        {list?.map((c) => {
+      {list?.length === 0 && <p className="empty">No changes yet. When you allow a fix, it appears here with its undo button.</p>}
+      {!!list?.length && <ul className="list">
+        {list.map((c) => {
           const can = c.action.type === "set" && (c.state === "applied" || c.state === "started");
           return (
             <li key={c.id}>
@@ -35,7 +35,7 @@ export function Changes({ guard }: { guard: (work: Promise<unknown>) => Promise<
             </li>
           );
         })}
-      </ul>
-    </section>
+      </ul>}
+    </div></section>
   );
 }

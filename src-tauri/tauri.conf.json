@@ -10,7 +10,7 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "AutoMend", "width": 1080, "height": 860, "minWidth": 720, "minHeight": 520 }
+      { "label": "main", "title": "AutoMend", "theme": "Dark", "backgroundColor": "#1f1f1e", "width": 1160, "height": 820, "minWidth": 720, "minHeight": 520 }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"

@@ -248,6 +248,22 @@ fn undo(state: State<App>, case_id: String, change_id: String) -> Res<()> {
     }
 }
 
+/// Removes a conversation. Its changes keep their undo.
+#[tauri::command(async)]
+fn delete_case(state: State<App>, id: String) -> Res<()> {
+    let s = state.session(&id)?;
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err(BUSY.into());
+    }
+    let _free = Free(&s.busy);
+    s.engine
+        .store
+        .delete_case(&id)
+        .map_err(|_| "This conversation could not be deleted.".to_string())?;
+    lock(&state.sessions).remove(&id);
+    Ok(())
+}
+
 #[tauri::command]
 fn cases(state: State<App>) -> Vec<Case> {
     let mut all = state.real.store.cases();
@@ -380,6 +396,7 @@ pub fn run() {
             stop,
             undo,
             cases,
+            delete_case,
             changes,
             info,
             list_models,

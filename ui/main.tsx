@@ -1,9 +1,11 @@
+import "@fontsource-variable/inter";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import "@fontsource-variable/atkinson-hyperlegible-next";
 import { App } from "./App";
 import "./style.css";
+import { applyTheme, savedTheme } from "./theme";
 
+applyTheme(savedTheme());
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />

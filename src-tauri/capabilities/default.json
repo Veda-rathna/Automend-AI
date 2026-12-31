@@ -2,5 +2,5 @@
   "identifier": "default",
   "description": "The window may listen for updates. Everything else goes through AutoMend's own commands.",
   "windows": ["main"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-set-theme"]
 }

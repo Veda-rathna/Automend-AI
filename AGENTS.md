@@ -84,7 +84,7 @@ To see the app work without touching the computer, tick "Use a practice PC" on t
 
 ## Style
 
-- Design: a quiet workshop in steel and petrol, with one yellow job tag. Yellow means only "it is your turn". Never use it for anything else.
+- Design: the owner wants it to look and feel like the Claude desktop app: neutral dark theme by default, slim sidebar, one roomy column, large rounded message box, few borders. Green is the only accent. Do not copy Claude's name, logo or colors. The owner rejected a teal sidebar with yellow cards.
 - Prefer the smallest clear solution. Do not add a dependency or option without a need.
 - App text: short sentences, no jargon, no blame. A button says exactly what it does.
 - Commit messages say what changed and why.

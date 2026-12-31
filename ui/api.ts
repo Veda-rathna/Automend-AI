@@ -75,6 +75,7 @@ export const api = {
   confirm: (id: string, reply: Reply) => invoke<void>("confirm", { id, reply }),
   stop: (id: string) => invoke<void>("stop", { id }),
   undo: (caseId: string, changeId: string) => invoke<void>("undo", { caseId, changeId }),
+  deleteCase: (id: string) => invoke<void>("delete_case", { id }),
   cases: () => invoke<Case[]>("cases"),
   changes: () => invoke<Change[]>("changes"),
   info: () => invoke<Info>("info"),

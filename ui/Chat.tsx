@@ -1,50 +1,53 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type Case, type CaseEvent, type Info, type Stage, type Theory, type Verdict } from "./api";
+import { ArrowUp, Check, ChevronRight, FlaskConical, ShieldAlert, Square, Undo2 } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { api, type Case, type CaseEvent, type Info, type Theory, type Verdict } from "./api";
+import { Text } from "./Text";
 
-const STAGES: [Stage[], string][] = [
-  [["understand"], "Understand"],
-  [["investigate", "test"], "Check"],
-  [["explain"], "Explain"],
-  [["approve"], "Your OK"],
-  [["verify"], "Try it"],
-  [["finished"], "Done"],
-];
 const VERDICTS: Record<Verdict, string> = {
-  software: "Software",
-  simple_hardware: "Simple hardware",
-  workshop: "Service center",
-  danger: "Danger",
+  software: "Software problem",
+  simple_hardware: "Simple hardware problem",
+  workshop: "Needs a service center",
+  danger: "Stop using it now",
   unsure: "Not sure yet",
 };
 const STRONG = {
-  set: "This changes a system setting. I save the current one first. Say no if someone else manages this computer.",
-  other: "This affects a part of the system that other apps use. Say no if someone else manages this computer.",
+  set: "This is a system setting. I save the current one first. Say no if someone else manages this computer.",
+  other: "Other apps use this part of the system. Say no if someone else manages this computer.",
 };
 const EXAMPLES = ["My internet is not working", "There is no sound", "My PC is very slow"];
 
+type Guard = (work: Promise<unknown>) => Promise<void>;
 interface Props {
   c: Case | null;
   practice: boolean;
   info: Info | null;
   start: (text: string, practice: boolean) => void;
-  guard: (work: Promise<unknown>) => Promise<void>;
+  guard: Guard;
+  settings: () => void;
 }
 
-export function Chat({ c, practice, info, start, guard }: Props) {
+export function Chat({ c, practice, info, start, guard, settings }: Props) {
   const [text, setText] = useState("");
   const [practise, setPractise] = useState(false);
-  const [sent, setSent] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const end = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const log = useRef<HTMLDivElement>(null);
   const busy = c?.waiting === "nothing";
   const count = c?.events.length;
 
+  useLayoutEffect(() => {
+    const t = box.current;
+    if (!t) return;
+    t.style.height = "auto";
+    t.style.height = `${Math.min(t.scrollHeight, 220)}px`;
+  }, [text]);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
+    const l = log.current;
+    if (!l) return;
+    l.scrollTop = l.scrollHeight;
     // A tall card should be read from its top, not from its Yes button.
-    const log = end.current?.parentElement;
-    const tag = log?.querySelector(".tagged");
-    if (log && tag && tag.getBoundingClientRect().top < log.getBoundingClientRect().top) tag.scrollIntoView({ block: "start" });
+    const ask = l.querySelector(".ask");
+    if (ask && ask.getBoundingClientRect().top < l.getBoundingClientRect().top) ask.scrollIntoView({ block: "start" });
   }, [count, busy]);
   useEffect(() => {
     if (!busy) setStopping(false);
@@ -57,10 +60,11 @@ export function Chat({ c, practice, info, start, guard }: Props) {
     else start(t, practise);
   }
 
-  const box = (
+  const ai = info?.settings.connection;
+  const compose = (
     <form className="compose" onSubmit={(e) => { e.preventDefault(); submit(text); }}>
-      <textarea aria-label="Your message" rows={2} value={text} autoFocus
-        placeholder={c ? "Write to AutoMend" : "What's wrong with your computer?"}
+      <textarea ref={box} aria-label="Your message" rows={1} value={text} autoFocus
+        placeholder={c ? "Reply to AutoMend" : "Describe the problem in your own words"}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -68,13 +72,19 @@ export function Chat({ c, practice, info, start, guard }: Props) {
             submit(text);
           }
         }} />
-      {busy ? (
-        <button type="button" className="stop" disabled={stopping} onClick={() => { setStopping(true); void api.stop(c.id); }}>
-          {stopping ? "Stopping" : "Stop"}
-        </button>
-      ) : (
-        <button className="primary" disabled={!text.trim()}>{c ? "Send" : "Find the cause"}</button>
-      )}
+      <div className="tools">
+        {!c && (
+          <button type="button" className="chip" aria-pressed={practise} title="Try AutoMend on a pretend PC. Your computer is not touched."
+            onClick={() => setPractise(!practise)}><FlaskConical />Practice PC</button>
+        )}
+        <button type="button" className="model" title="Choose the AI" onClick={settings}>{practise || practice ? "No AI" : (ai?.model ?? "No AI")}</button>
+        {busy ? (
+          <button type="button" className="send stop" aria-label="Stop" title="Stop" disabled={stopping}
+            onClick={() => { setStopping(true); void api.stop(c.id); }}><Square /></button>
+        ) : (
+          <button className="send" aria-label={c ? "Send" : "Find the cause"} title={c ? "Send" : "Find the cause"} disabled={!text.trim()}><ArrowUp /></button>
+        )}
+      </div>
     </form>
   );
 
@@ -82,50 +92,48 @@ export function Chat({ c, practice, info, start, guard }: Props) {
     return (
       <section className="welcome">
         <h1>What's wrong with your computer?</h1>
-        <p>Tell me in your own words. I'll look for the cause first. I change nothing unless you say yes.</p>
-        {box}
+        {compose}
         <div className="examples">
-          {EXAMPLES.map((e) => <button key={e} onClick={() => submit(e)}>{e}</button>)}
+          {EXAMPLES.map((e) => <button key={e} className="chip" onClick={() => submit(e)}>{e}</button>)}
         </div>
-        <label className="check">
-          <input type="checkbox" checked={practise} onChange={(e) => setPractise(e.target.checked)} />
-          <span>Use a practice PC. See how it works without touching this computer.</span>
-        </label>
-        {info && !info.can_fix && !practise && (
-          <p className="note">On this system I can test your internet, processor, memory and storage, and guide you. Automatic fixes work on Windows for now.</p>
-        )}
+        <p className="hint">
+          {practise
+            ? "Practice mode uses a pretend PC. Your computer is not touched."
+            : info && !info.can_fix
+              ? "On this system I can find causes and guide you. Automatic fixes work on Windows for now."
+              : "I look for the cause first, and change nothing without your yes."}
+        </p>
       </section>
     );
   }
 
-  const at = STAGES.findIndex(([s]) => s.includes(c.stage));
   const lastAsk = c.events.reduce((k, e, i) => (["applied", "guide"].includes(e.kind) ? i : k), -1);
+  const groups = group(c.events);
   return (
     <section className="chat">
       <header>
-        {practice && <div className="practice">Practice PC. Your real computer is not touched.</div>}
-        <ol className="stages" aria-label="Progress">
-          {STAGES.map(([, name], i) => (
-            <li key={name} className={i < at ? "past" : i === at ? "now" : ""} aria-current={i === at ? "step" : undefined}>{name}</li>
-          ))}
-        </ol>
+        <h1>{c.title}</h1>
+        {practice && <span className="chip still"><FlaskConical />Practice PC</span>}
       </header>
-      <div className="log" aria-live="polite">
-        {group(c.events).map((g) =>
-          Array.isArray(g) ? <Checks key={`c${g[0].i}`} list={g.map((x) => x.e)} /> : (
-            <Item key={g.i} e={g.e} c={c} guard={guard} asking={g.i === lastAsk && c.waiting === "confirmation"} />
-          ),
-        )}
-        {busy && <p className="busy"><span aria-hidden />Working</p>}
-        {c.sent.length > 0 && (
-          <div className="sent">
-            <button className="link" onClick={() => setSent(!sent)}>{sent ? "Hide" : "See"} what was sent to the AI</button>
-            {sent && <pre>{c.sent.join("\n\n")}</pre>}
-          </div>
-        )}
-        <div ref={end} />
+      <div className="log" ref={log}>
+        <div className="column" aria-live="polite">
+          {groups.map((g, k) =>
+            Array.isArray(g) ? (
+              <Checks key={`c${g[0].i}`} list={g.map((x) => x.e)} live={busy && k === groups.length - 1} />
+            ) : (
+              <Item key={g.i} e={g.e} c={c} guard={guard} asking={g.i === lastAsk && c.waiting === "confirmation"} />
+            ),
+          )}
+          {busy && <p className="busy"><span aria-hidden />{stopping ? "Stopping" : "Working on it"}</p>}
+          {c.sent.length > 0 && !busy && (
+            <Fold title="What was sent to the AI"><pre>{c.sent.join("\n\n")}</pre></Fold>
+          )}
+        </div>
       </div>
-      {box}
+      <div className="bottom">
+        {compose}
+        <p className="hint">AutoMend can be wrong. It changes nothing without your yes.</p>
+      </div>
     </section>
   );
 }
@@ -133,7 +141,7 @@ export function Chat({ c, practice, info, start, guard }: Props) {
 type Checked = Extract<CaseEvent, { kind: "checked" }>;
 type Slot = { i: number; e: CaseEvent };
 
-/** Puts checks that follow each other into one quiet block. */
+/** Puts checks that follow each other into one quiet line. */
 function group(events: CaseEvent[]): (Slot | { i: number; e: Checked }[])[] {
   const out: (Slot | { i: number; e: Checked }[])[] = [];
   events.forEach((e, i) => {
@@ -145,26 +153,38 @@ function group(events: CaseEvent[]): (Slot | { i: number; e: Checked }[])[] {
   return out;
 }
 
-function Checks({ list }: { list: Checked[] }) {
+function Fold({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <ul className="checks">
-      {list.map((e, i) => <li key={i} className={e.ok ? "" : "failed"}>{e.label}{!e.ok && " (not possible here)"}</li>)}
-    </ul>
+    <details className="fold">
+      <summary>{title}<ChevronRight /></summary>
+      <div className="inside">{children}</div>
+    </details>
   );
 }
 
-function Item({ e, c, guard, asking }: { e: CaseEvent; c: Case; guard: Props["guard"]; asking: boolean }) {
+function Checks({ list, live }: { list: Checked[]; live: boolean }) {
+  const title = live || list.length === 1 ? list[list.length - 1].label : `Ran ${list.length} checks`;
+  return (
+    <Fold title={title}>
+      <ul className="checks">
+        {list.map((e, i) => <li key={i} className={e.ok ? "" : "failed"}>{e.label}{!e.ok && " (not possible here)"}</li>)}
+      </ul>
+    </Fold>
+  );
+}
+
+function Item({ e, c, guard, asking }: { e: CaseEvent; c: Case; guard: Guard; asking: boolean }) {
   const verdict = c.events.findLast((x) => x.kind === "verdict");
   const repair = verdict?.verdict === "workshop" || verdict?.verdict === "danger";
   switch (e.kind) {
     case "user":
       return <p className="bubble">{e.text}</p>;
     case "say":
-      return <p className="say">{e.text}</p>;
+      return <Text text={e.text} />;
     case "problem":
       return <p className="problem">{e.text}</p>;
     case "undone":
-      return <p className="say quiet">Put back: {e.title}</p>;
+      return <p className="did"><Undo2 />Put back: {e.title}</p>;
     case "checked":
       return null;
     case "theory": {
@@ -172,46 +192,45 @@ function Item({ e, c, guard, asking }: { e: CaseEvent; c: Case; guard: Props["gu
       return t ? <TheoryView t={t} /> : null;
     }
     case "verdict":
-      return <p className={`verdict ${e.verdict}`}><b>{VERDICTS[e.verdict]}</b>{e.text}</p>;
+      return e.verdict === "software" ? null : <p className={`verdict ${e.verdict}`}><b>{VERDICTS[e.verdict]}</b>{e.text}</p>;
     case "sound_test":
       return c.waiting === "sound_test" && c.events.at(-1) === e ? (
-        <Tagged turn="Your turn: may I play a sound?">
+        <div className="ask">
+          <h3>May I play a test sound?</h3>
           <p>{e.text}</p>
           <div className="buttons">
-            <button className="primary" onClick={() => guard(api.soundTest(c.id, true))}>Play the test tone</button>
             <button onClick={() => guard(api.soundTest(c.id, false))}>Skip it</button>
+            <button className="primary" onClick={() => guard(api.soundTest(c.id, true))}>Play the sound</button>
           </div>
-        </Tagged>
+        </div>
       ) : (
-        <p className="say">{e.text}</p>
+        <Text text={e.text} />
       );
     case "proposal":
       return <Proposal e={e} c={c} guard={guard} />;
     case "applied":
       return (
         <>
-          <div className="card">
-            <h3>Done: {e.title}</h3>
-            <BeforeAfter before={e.measured?.before.length ? e.measured.before : [e.before]} after={e.measured?.after.length ? e.measured.after : [e.after]} />
-          </div>
+          <p className="did"><Check />{e.title}</p>
+          <BeforeAfter before={e.measured?.before.length ? e.measured.before : [e.before]} after={e.measured?.after.length ? e.measured.after : [e.after]} />
           {asking && <Confirm c={c} guard={guard} change />}
         </>
       );
     case "guide":
       return (
         <>
-          <div className="card">
-            <h3>{e.text}</h3>
-            <ol className="steps">{e.steps.map((s) => <li key={s}>{s}</li>)}</ol>
-            {e.open && <button onClick={() => guard(api.openPlace(e.open!))}>Open this in Windows settings</button>}
+          <div className="text">
+            <p>{e.text}</p>
+            <ol>{e.steps.map((s) => <li key={s}>{s}</li>)}</ol>
           </div>
+          {e.open && <button className="fit" onClick={() => guard(api.openPlace(e.open!))}>Open in Windows settings</button>}
           {asking && <Confirm c={c} guard={guard} repair={repair} />}
         </>
       );
     case "finished":
       return (
-        <div className={`card finished ${e.outcome}`}>
-          <h3>{e.outcome === "solved" ? "Solved. Glad it works again." : "Not solved yet"}</h3>
+        <div className="text finished">
+          <p><strong>{e.outcome === "solved" ? "Solved. Glad it works again." : "Not solved yet."}</strong></p>
           <ul>{e.summary.map((s) => <li key={s}>{s}</li>)}</ul>
         </div>
       );
@@ -219,62 +238,43 @@ function Item({ e, c, guard, asking }: { e: CaseEvent; c: Case; guard: Props["gu
 }
 
 function TheoryView({ t }: { t: Theory }) {
-  const label = { possible: "Possible cause", likely: "Likely cause", confirmed: "Confirmed cause", wrong: "Ruled out" }[t.state];
+  const label = { possible: "Possible cause", likely: "Likely cause", confirmed: "The cause", wrong: "Ruled out" }[t.state];
+  if (t.state === "wrong") {
+    return (
+      <Fold title={`Ruled out: ${t.text}`}>
+        <ul>{[...t.evidence_for, ...t.evidence_against].map((x) => <li key={x}>{x}</li>)}</ul>
+      </Fold>
+    );
+  }
   return (
-    <div className={`theory ${t.state}`}>
-      <b>{label}</b>
-      <p>{t.text}</p>
-      <ul>
-        {t.evidence_for.map((x) => <li key={x}>{x}</li>)}
-        {t.evidence_against.map((x) => <li key={x} className="against">{x}</li>)}
-      </ul>
+    <div className="text">
+      <p><strong>{label}:</strong> {t.text}</p>
+      <ul>{[...t.evidence_for, ...t.evidence_against].map((x) => <li key={x}>{x}</li>)}</ul>
     </div>
   );
 }
 
-function Proposal({ e, c, guard }: { e: Extract<CaseEvent, { kind: "proposal" }>; c: Case; guard: Props["guard"] }) {
+function Proposal({ e, c, guard }: { e: Extract<CaseEvent, { kind: "proposal" }>; c: Case; guard: Guard }) {
   const { card, fingerprint } = e.proposal;
-  const open = e.answer === null && c.waiting === "approval";
-  const head = (
-    <>
-      <h3>{card.title}?</h3>
-      {e.workaround && <p className="tag">Workaround: this helps, but doesn't remove the original cause.</p>}
-      <p>{e.why}</p>
-    </>
-  );
-  if (!open) {
-    return (
-      <div className="card">
-        {head}
-        {e.answer !== null && <p className="quiet">{e.answer ? "You said yes." : "You said no. Nothing was changed."}</p>}
-      </div>
-    );
+  if (e.answer !== null || c.waiting !== "approval") {
+    return <p className="answered">{e.answer ? "You allowed: " : e.answer === false ? "You said no to: " : ""}{card.title}</p>;
   }
   return (
-    <Tagged turn="Your turn: may I change this?">
-      {head}
-      {card.before !== card.after && <BeforeAfter before={[card.before]} after={[card.after]} />}
+    <div className="ask">
+      <h3>{card.title}?</h3>
+      <p>{e.why}{e.workaround && " This is a workaround. It helps, but the original cause stays."}</p>
       <dl>
-        <dt>What you may notice</dt><dd>{card.side_effects}</dd>
+        {card.before !== card.after && <><dt>Now</dt><dd>{card.before}</dd><dt>After</dt><dd>{card.after}</dd></>}
+        <dt>You may notice</dt><dd>{card.side_effects}</dd>
         <dt>Undo</dt><dd>{card.undo}</dd>
-        {card.admin_reason && <><dt>Administrator permission</dt><dd>{card.admin_reason} Windows will ask you too.</dd></>}
+        {card.admin_reason && <><dt>Permission</dt><dd>{card.admin_reason} Windows will ask you too.</dd></>}
+        <dt>Exact change</dt><dd><code>{card.exact}</code></dd>
       </dl>
-      {card.risk === "strong" && <p className="warn">{STRONG[e.proposal.action.type === "set" ? "set" : "other"]}</p>}
-      <details open><summary>Exact change</summary><pre>{card.exact}</pre></details>
+      {card.risk === "strong" && <p className="warn"><ShieldAlert />{STRONG[e.proposal.action.type === "set" ? "set" : "other"]}</p>}
       <div className="buttons">
+        <button onClick={() => guard(api.decline(c.id))}>No</button>
         <button className="primary" onClick={() => guard(api.approve(c.id, fingerprint))}>Yes, make this change</button>
-        <button onClick={() => guard(api.decline(c.id))}>No, change nothing</button>
       </div>
-    </Tagged>
-  );
-}
-
-/** The yellow job tag. Used only while the app waits for the person. */
-function Tagged({ turn, children }: { turn: string; children: ReactNode }) {
-  return (
-    <div className="tagged">
-      <div className="turn">{turn}</div>
-      <div className="body">{children}</div>
     </div>
   );
 }
@@ -283,20 +283,22 @@ function BeforeAfter({ before, after }: { before: string[]; after: string[] }) {
   return (
     <div className="compare">
       <div><small>Before</small>{before.map((x) => <p key={x}>{x}</p>)}</div>
-      <div><small>After</small>{after.map((x) => <p key={x}>{x}</p>)}</div>
+      <div><small>After</small>{after.map((x) => <p key={x} className={before.includes(x) ? "" : "new"}>{x}</p>)}</div>
     </div>
   );
 }
 
-function Confirm({ c, guard, change, repair }: { c: Case; guard: Props["guard"]; change?: boolean; repair?: boolean }) {
+function Confirm({ c, guard, change, repair }: { c: Case; guard: Guard; change?: boolean; repair?: boolean }) {
+  const say = (r: "works" | "not_fixed" | "new_problem") => () => guard(api.confirm(c.id, r));
   return (
-    <Tagged turn={repair ? "Your turn, after the repair" : "Your turn: does it work now?"}>
-      <p>{repair ? "Come back and tell me how it went. This conversation stays saved." : "Please try it, then tell me."}</p>
-      <div className="buttons">
-        <button className="primary" onClick={() => guard(api.confirm(c.id, "works"))}>{repair ? "Repaired, it works now" : "Yes, it works"}</button>
-        <button onClick={() => guard(api.confirm(c.id, "not_fixed"))}>{repair ? "That was not the cause" : change ? "No, put it back and keep looking" : "No, keep looking"}</button>
-        <button onClick={() => guard(api.confirm(c.id, "new_problem"))}>Better, but something else is wrong</button>
+    <div className="ask">
+      <h3>{repair ? "How did the repair go?" : "Does it work now?"}</h3>
+      <p>{repair ? "Come back after the repair and tell me. This conversation stays saved." : "Please try it, then tell me."}</p>
+      <div className="options">
+        <button onClick={say("works")}>{repair ? "Repaired, it works now" : "Yes, it works"}</button>
+        <button onClick={say("not_fixed")}>{repair ? "That was not the cause" : change ? "No, put it back and keep looking" : "No, keep looking"}</button>
+        <button onClick={say("new_problem")}>Better, but something else is wrong</button>
       </div>
-    </Tagged>
+    </div>
   );
 }

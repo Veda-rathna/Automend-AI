@@ -70,6 +70,10 @@ impl Store {
     pub fn case(&self, id: &str) -> io::Result<Case> {
         self.load("cases", id)
     }
+    /// Removes a conversation. Change records and their backups stay.
+    pub fn delete_case(&self, id: &str) -> io::Result<()> {
+        fs::remove_file(self.path("cases", id)?)
+    }
     pub fn cases(&self) -> Vec<Case> {
         let mut v: Vec<Case> = self.list("cases");
         v.sort_by_key(|c| std::cmp::Reverse(c.created));

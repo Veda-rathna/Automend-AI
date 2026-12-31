@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, type Connection, type Info, type Provider } from "./api";
+import { applyTheme, savedTheme } from "./theme";
 
 const CHOICES: { id: Provider | "none"; name: string; text: string }[] = [
   { id: "none", name: "No AI", text: "Fixes internet, sound and slow-PC problems with built-in steps. Works offline." },
@@ -20,6 +21,7 @@ export function Settings({ info, refresh }: { info: Info; refresh: () => Promise
   const [models, setModels] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [theme, setTheme] = useState(savedTheme());
 
   const local = pick === "ollama" || pick === "lm_studio";
   const conn: Connection | null = pick === "none" ? null : { provider: pick, model: model.trim(), url: pick === "custom" ? url : "" };
@@ -50,18 +52,24 @@ export function Settings({ info, refresh }: { info: Info; refresh: () => Promise
   });
 
   return (
-    <section className="page">
+    <section className="page"><div>
       <h1>Settings</h1>
+      <h2>Look</h2>
+      <div className="segment">
+        {(["dark", "light"] as const).map((t) => (
+          <button key={t} aria-pressed={theme === t} onClick={() => { setTheme(t); applyTheme(t); }}>{t === "dark" ? "Dark" : "Light"}</button>
+        ))}
+      </div>
       <h2>Which AI should help?</h2>
-      <div className="choices" role="radiogroup" aria-label="AI">
+      <ul className="list choices" role="radiogroup" aria-label="AI">
         {CHOICES.map((c) => (
-          <label key={c.id} className={pick === c.id ? "on" : ""}>
+          <li key={c.id}><label>
             <input type="radio" name="ai" checked={pick === c.id}
               onChange={() => { setPick(c.id); setModels([]); setModel(now?.provider === c.id ? now.model : ""); setKey(""); setNote(""); }} />
             <span><b>{c.name}</b>{c.text}</span>
-          </label>
+          </label></li>
         ))}
-      </div>
+      </ul>
       {conn && (
         <div className="fields">
           {pick === "custom" && (
@@ -90,6 +98,6 @@ export function Settings({ info, refresh }: { info: Info; refresh: () => Promise
           : "With this choice, your messages and check results stay on this computer."}
       </p>
       <p>Conversations, backups and the log are kept in <code>{info.data_folder}</code></p>
-    </section>
+    </div></section>
   );
 }
