@@ -1,0 +1,359 @@
+//! Connects the window to the repair engine.
+
+use automend_core::ai::{AiBrain, Connection};
+use automend_core::case::{Case, Place};
+use automend_core::engine::{Brain, Engine, Reply};
+use automend_core::gate::Change;
+use automend_core::pc::{Pc, Stop};
+use automend_core::playbooks::{area, Area, Playbook};
+use automend_core::sim::{Fault, SimPc};
+use automend_core::store::Store;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+type Res<T> = Result<T, String>;
+
+struct Work {
+    case: Case,
+    brain: Box<dyn Brain>,
+}
+
+#[derive(Clone)]
+struct Session {
+    engine: Arc<Engine>,
+    work: Arc<Mutex<Work>>,
+    stop: Stop,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Settings {
+    /// `None` = work without AI.
+    connection: Option<Connection>,
+}
+
+struct App {
+    root: PathBuf,
+    real: Arc<Engine>,
+    sessions: Mutex<HashMap<String, Session>>,
+    settings: Mutex<Settings>,
+    /// Keys that the system's password store refused to keep. Gone on exit.
+    session_keys: Mutex<HashMap<String, String>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn engine(app: &AppHandle, pc: Arc<dyn Pc>, dir: PathBuf) -> std::io::Result<Arc<Engine>> {
+    let app = app.clone();
+    Ok(Arc::new(Engine::new(
+        pc,
+        Arc::new(Store::open(dir)?),
+        move |c| {
+            let _ = app.emit("case", c);
+        },
+    )))
+}
+
+impl App {
+    fn slot(c: &Connection) -> String {
+        // A key belongs to one address, so it is never sent to another one.
+        format!("{:?} {}", c.provider, c.url.trim())
+    }
+
+    fn key(&self, c: &Connection) -> String {
+        if c.provider.local() {
+            return String::new();
+        }
+        let slot = Self::slot(c);
+        lock(&self.session_keys)
+            .get(&slot)
+            .cloned()
+            .or_else(|| {
+                keyring::Entry::new("AutoMend", &slot)
+                    .ok()?
+                    .get_password()
+                    .ok()
+            })
+            .unwrap_or_default()
+    }
+
+    fn brain(&self) -> Box<dyn Brain> {
+        match lock(&self.settings).connection.clone() {
+            Some(c) => {
+                let key = self.key(&c);
+                Box::new(AiBrain::new(c, key))
+            }
+            None => Box::<Playbook>::default(),
+        }
+    }
+
+    fn session(&self, id: &str) -> Res<Session> {
+        if let Some(s) = lock(&self.sessions).get(id) {
+            return Ok(s.clone());
+        }
+        let case = self
+            .real
+            .store
+            .case(id)
+            .map_err(|_| "This conversation could not be opened.".to_string())?;
+        let s = Session {
+            engine: self.real.clone(),
+            work: Arc::new(Mutex::new(Work {
+                case,
+                brain: self.brain(),
+            })),
+            stop: Stop::default(),
+        };
+        lock(&self.sessions).insert(id.into(), s.clone());
+        Ok(s)
+    }
+
+    /// Runs one user action in the background. Refuses while the case is busy.
+    fn act(&self, id: &str, f: impl FnOnce(&Session, &mut Work) + Send + 'static) -> Res<()> {
+        let s = self.session(id)?;
+        if s.work.try_lock().is_err() {
+            return Err("I'm still working on the last step.".into());
+        }
+        s.stop.clear();
+        std::thread::spawn(move || f(&s, &mut lock(&s.work)));
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn start_case(app: AppHandle, state: State<App>, text: String, practice: bool) -> Res<Case> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("Please describe the problem.".into());
+    }
+    let case = Case::new(text);
+    let (engine, brain): (_, Box<dyn Brain>) = if practice {
+        let fault = match area(text) {
+            Area::Internet => Fault::ProxyAndDns,
+            Area::Slow => Fault::FailingDrive,
+            _ => Fault::Muted,
+        };
+        let dir = state.root.join("practice").join(&case.id);
+        let e = engine(&app, Arc::new(SimPc::new(fault)), dir).map_err(|e| e.to_string())?;
+        // Practice never spends the user's AI credit.
+        (e, Box::<Playbook>::default())
+    } else {
+        (state.real.clone(), state.brain())
+    };
+    let id = case.id.clone();
+    let s = Session {
+        engine,
+        work: Arc::new(Mutex::new(Work {
+            case: case.clone(),
+            brain,
+        })),
+        stop: Stop::default(),
+    };
+    lock(&state.sessions).insert(id.clone(), s);
+    state.act(&id, |s, w| {
+        s.engine.run(&mut w.case, w.brain.as_mut(), &s.stop)
+    })?;
+    Ok(case)
+}
+
+#[tauri::command]
+fn send_message(state: State<App>, id: String, text: String) -> Res<()> {
+    state.act(&id, move |s, w| {
+        s.engine
+            .message(&mut w.case, w.brain.as_mut(), text.trim(), &s.stop)
+    })
+}
+
+/// Called only by the Approve button on a card.
+#[tauri::command]
+fn approve(state: State<App>, id: String, fingerprint: String) -> Res<()> {
+    state.act(&id, move |s, w| {
+        s.engine
+            .approve(&mut w.case, w.brain.as_mut(), &fingerprint, &s.stop)
+    })
+}
+
+#[tauri::command]
+fn decline(state: State<App>, id: String) -> Res<()> {
+    state.act(&id, |s, w| {
+        s.engine.decline(&mut w.case, w.brain.as_mut(), &s.stop)
+    })
+}
+
+#[tauri::command]
+fn sound_test(state: State<App>, id: String, yes: bool) -> Res<()> {
+    state.act(&id, move |s, w| {
+        s.engine
+            .sound_test(&mut w.case, w.brain.as_mut(), yes, &s.stop)
+    })
+}
+
+#[tauri::command]
+fn confirm(state: State<App>, id: String, reply: Reply) -> Res<()> {
+    state.act(&id, move |s, w| {
+        s.engine
+            .confirm(&mut w.case, w.brain.as_mut(), reply, &s.stop)
+    })
+}
+
+#[tauri::command]
+fn stop(state: State<App>, id: String) {
+    if let Some(s) = lock(&state.sessions).get(&id) {
+        s.stop.set();
+    }
+}
+
+/// Undo from the chat or the Changes list.
+#[tauri::command(async)]
+fn undo(state: State<App>, case_id: String, change_id: String) -> Res<()> {
+    match state.session(&case_id) {
+        Ok(s) => match s.work.try_lock() {
+            Ok(mut w) => s.engine.undo(Some(&mut w.case), &change_id),
+            Err(_) => Err("I'm still working on the last step.".into()),
+        },
+        // The conversation is gone, but its change can still be undone.
+        Err(_) => state.real.undo(None, &change_id),
+    }
+}
+
+#[tauri::command]
+fn cases(state: State<App>) -> Vec<Case> {
+    state.real.store.cases()
+}
+
+#[tauri::command]
+fn changes(state: State<App>) -> Vec<Change> {
+    state.real.store.changes()
+}
+
+#[derive(Serialize)]
+struct Info {
+    settings: Settings,
+    has_key: bool,
+    /// Fixes run on Windows only in this version.
+    can_fix: bool,
+    data_folder: String,
+}
+
+#[tauri::command(async)]
+fn info(state: State<App>) -> Info {
+    let settings = lock(&state.settings).clone();
+    Info {
+        has_key: settings
+            .connection
+            .as_ref()
+            .is_some_and(|c| !state.key(c).is_empty()),
+        settings,
+        can_fix: cfg!(windows),
+        data_folder: state.root.display().to_string(),
+    }
+}
+
+#[tauri::command(async)]
+fn list_models(state: State<App>, connection: Connection, key: String) -> Res<Vec<String>> {
+    let key = if key.is_empty() {
+        state.key(&connection)
+    } else {
+        key
+    };
+    connection.models(&key)
+}
+
+/// Saves the AI choice. Returns false when the key is only kept until exit.
+#[tauri::command(async)]
+fn save_settings(state: State<App>, connection: Option<Connection>, key: String) -> Res<bool> {
+    let mut kept = true;
+    if let Some(c) = &connection {
+        if c.model.trim().is_empty() {
+            return Err("Please choose a model.".into());
+        }
+        if !key.is_empty() {
+            let slot = App::slot(c);
+            kept = keyring::Entry::new("AutoMend", &slot)
+                .and_then(|e| e.set_password(&key))
+                .is_ok();
+            let mut keys = lock(&state.session_keys);
+            if kept {
+                keys.remove(&slot);
+            } else {
+                keys.insert(slot, key);
+            }
+        }
+    }
+    let s = Settings { connection };
+    let text = serde_json::to_vec_pretty(&s).map_err(|e| e.to_string())?;
+    std::fs::write(state.root.join("settings.json"), text).map_err(|e| e.to_string())?;
+    *lock(&state.settings) = s;
+    // Open conversations pick up the new AI. Busy ones finish first.
+    for s in lock(&state.sessions).values() {
+        if Arc::ptr_eq(&s.engine, &state.real) {
+            if let Ok(mut w) = s.work.try_lock() {
+                w.brain = state.brain();
+            }
+        }
+    }
+    Ok(kept)
+}
+
+#[tauri::command(async)]
+fn forget_key(state: State<App>, connection: Connection) {
+    let slot = App::slot(&connection);
+    lock(&state.session_keys).remove(&slot);
+    if let Ok(e) = keyring::Entry::new("AutoMend", &slot) {
+        let _ = e.delete_credential();
+    }
+}
+
+#[tauri::command]
+fn open_place(place: Place) {
+    #[cfg(windows)]
+    automend_core::platform::windows::open(place);
+    #[cfg(not(windows))]
+    let _ = place;
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let root = app.path().app_local_data_dir()?;
+            // Practice runs are thrown away on every start.
+            let _ = std::fs::remove_dir_all(root.join("practice"));
+            let h = app.handle();
+            let real = engine(h, automend_core::platform::this_pc(), root.clone())?;
+            let settings = std::fs::read(root.join("settings.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            app.manage(App {
+                root,
+                real,
+                sessions: Mutex::default(),
+                settings: Mutex::new(settings),
+                session_keys: Mutex::default(),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            start_case,
+            send_message,
+            approve,
+            decline,
+            sound_test,
+            confirm,
+            stop,
+            undo,
+            cases,
+            changes,
+            info,
+            list_models,
+            save_settings,
+            forget_key,
+            open_place
+        ])
+        .run(tauri::generate_context!())
+        .expect("AutoMend could not start");
+}

@@ -1,0 +1,671 @@
+//! Windows looks and fixes.
+//!
+//! PowerShell scripts here are fixed text. Anything variable goes in through
+//! environment variables, so a strange adapter or app name can never become
+//! part of a command.
+
+use super::{answers, bounded, common, run};
+use crate::action::*;
+use crate::gate::Permit;
+use crate::pc::*;
+use base64::{prelude::BASE64_URL_SAFE_NO_PAD, Engine as _};
+use serde_json::{json, Value};
+use std::os::windows::process::CommandExt;
+use std::process::Command;
+use std::time::Duration;
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::Media::Audio::Endpoints::*;
+use windows::Win32::Media::Audio::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Shell::*;
+
+pub struct WindowsPc;
+
+const QUICK: Duration = Duration::from_secs(30);
+
+fn system32(exe: &str) -> String {
+    // Full paths, so a planted program with the same name is never run.
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    format!("{root}\\System32\\{exe}")
+}
+
+fn hidden(exe: &str) -> Command {
+    let mut c = Command::new(system32(exe));
+    c.creation_flags(CREATE_NO_WINDOW.0);
+    c
+}
+
+fn ps(script: &str, vars: &[(&str, &str)], stop: &Stop) -> PcResult<String> {
+    let mut c = hidden("WindowsPowerShell\\v1.0\\powershell.exe");
+    c.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
+    c.arg(format!(
+        "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; {script}"
+    ));
+    c.envs(vars.iter().copied());
+    run(c, stop, QUICK)
+}
+
+fn ps_json(script: &str, vars: &[(&str, &str)], stop: &Stop) -> PcResult<Value> {
+    let out = ps(script, vars, stop)?;
+    if out.is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(&out).map_err(|e| PcError::Failed(format!("unreadable answer: {e}")))
+}
+
+/// PowerShell turns a list of one into a single object. This undoes that.
+fn list(v: Value) -> Vec<Value> {
+    match v {
+        Value::Null => vec![],
+        Value::Array(a) => a,
+        one => vec![one],
+    }
+}
+
+const PROXY: &str = "$p=Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'; \
+    @{enabled=($p.ProxyEnable -eq 1); server=[string]$p.ProxyServer; auto_config=[string]$p.AutoConfigURL} | ConvertTo-Json -Compress";
+
+/// Fixed DNS servers live in the registry. The normal command also lists the
+/// automatic ones, which would make undo wrong.
+const ADAPTERS: &str =
+    "$r='HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\'; \
+    $a=@(Get-NetAdapter -Physical | ForEach-Object { \
+      $n=(Get-ItemProperty ($r+$_.InterfaceGuid) -ErrorAction SilentlyContinue).NameServer; \
+      @{name=$_.Name; kind=[string]$_.MediaType; connected=($_.Status -eq 'Up'); \
+        dns=@([string]$n -split '[, ]' | Where-Object {$_})} }); \
+    ConvertTo-Json -Compress -Depth 4 -InputObject $a";
+
+const STARTUP: &str = "$run='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'; \
+    $ok='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run'; \
+    $k=Get-Item $run -ErrorAction SilentlyContinue; $s=Get-Item $ok -ErrorAction SilentlyContinue; \
+    $a=@(if($k){$k.GetValueNames() | Where-Object {$_} | ForEach-Object { \
+      $b=if($s){$s.GetValue($_)}else{$null}; \
+      @{name=$_; enabled=(-not $b -or ($b[0] % 2 -eq 0))} }}); \
+    ConvertTo-Json -Compress -InputObject $a";
+
+fn proxy(stop: &Stop) -> PcResult<Value> {
+    ps_json(PROXY, &[], stop)
+}
+
+/// "host:port" of the web proxy. The setting may hold one per protocol.
+fn proxy_address(p: &Value) -> Option<String> {
+    if p["enabled"] != true {
+        return None;
+    }
+    let s = p["server"].as_str()?;
+    let one = s
+        .split(';')
+        .find_map(|x| x.strip_prefix("https=").or(x.strip_prefix("http=")))
+        .unwrap_or(s);
+    let one = one.trim_start_matches("http://").trim_end_matches('/');
+    (!one.is_empty()).then(|| {
+        if one.contains(':') {
+            one.into()
+        } else {
+            format!("{one}:80")
+        }
+    })
+}
+
+fn service_running(s: Service, stop: &Stop) -> PcResult<bool> {
+    let out = ps(
+        "[string](Get-Service -Name $env:AM_NAME).Status",
+        &[("AM_NAME", s.windows_name())],
+        stop,
+    )?;
+    Ok(out == "Running")
+}
+
+// ---- Sound ----
+
+struct Com;
+impl Com {
+    fn start() -> PcResult<Self> {
+        // SAFETY: balanced by CoUninitialize in Drop on the same thread.
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
+            .ok()
+            .map_err(win)?;
+        Ok(Com)
+    }
+}
+impl Drop for Com {
+    fn drop(&mut self) {
+        // SAFETY: only built after a successful CoInitializeEx.
+        unsafe { CoUninitialize() }
+    }
+}
+
+fn win(e: windows::core::Error) -> PcError {
+    PcError::Failed(e.message())
+}
+
+fn no_output() -> PcError {
+    PcError::NotAvailable("no sound output was found".into())
+}
+
+/// Runs work with the default sound output on its own thread, so COM setup
+/// never clashes with the app's window thread.
+fn with_output<T: Send + 'static>(
+    stop: &Stop,
+    work: impl FnOnce(&IMMDevice) -> windows::core::Result<T> + Send + 'static,
+) -> PcResult<T> {
+    bounded(stop, QUICK, move || {
+        let _com = Com::start()?;
+        // SAFETY: plain COM calls on an initialized thread; the interfaces are
+        // reference counted and released before `_com`.
+        unsafe {
+            let all: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(win)?;
+            let dev = all
+                .GetDefaultAudioEndpoint(eRender, eConsole)
+                .map_err(|_| no_output())?;
+            work(&dev).map_err(win)
+        }
+    })?
+}
+
+fn volume(dev: &IMMDevice) -> windows::core::Result<IAudioEndpointVolume> {
+    // SAFETY: activates a documented interface on a live device.
+    unsafe { dev.Activate(CLSCTX_ALL, None) }
+}
+
+fn device_name(dev: &IMMDevice) -> windows::core::Result<String> {
+    use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+    // SAFETY: the property value is owned and converted to a string right away.
+    unsafe {
+        let store = dev.OpenPropertyStore(STGM_READ)?;
+        Ok(store.GetValue(&PKEY_Device_FriendlyName)?.to_string())
+    }
+}
+
+fn mix_format(dev: &IMMDevice) -> windows::core::Result<(u16, u32)> {
+    // SAFETY: GetMixFormat returns memory that we read once and then free.
+    unsafe {
+        let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
+        let f = client.GetMixFormat()?;
+        let r = ((*f).nChannels, (*f).nSamplesPerSec);
+        CoTaskMemFree(Some(f as *const _));
+        Ok(r)
+    }
+}
+
+fn channel_name(i: usize, total: usize) -> &'static str {
+    let names: &[&str] = match total {
+        1 => &["Speaker"],
+        4 => &["Front left", "Front right", "Rear left", "Rear right"],
+        _ => &[
+            "Front left",
+            "Front right",
+            "Center",
+            "Subwoofer",
+            "Rear left",
+            "Rear right",
+            "Side left",
+            "Side right",
+        ],
+    };
+    names.get(i).copied().unwrap_or("Speaker")
+}
+
+/// Highest level seen on each channel over about 1.8 seconds.
+fn peaks(dev: &IMMDevice) -> windows::core::Result<Value> {
+    // SAFETY: the buffer length matches the channel count the meter reports.
+    unsafe {
+        let meter: IAudioMeterInformation = dev.Activate(CLSCTX_ALL, None)?;
+        let n = meter.GetMeteringChannelCount()? as usize;
+        let (mut top, mut now) = (vec![0f32; n], vec![0f32; n]);
+        for _ in 0..60 {
+            meter.GetChannelsPeakValues(&mut now)?;
+            for (t, v) in top.iter_mut().zip(&now) {
+                *t = t.max(*v);
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let ch: Vec<Value> = top
+            .iter()
+            .enumerate()
+            .map(|(i, l)| json!({"name": channel_name(i, n), "level": (f64::from(*l) * 1000.0).round() / 1000.0}))
+            .collect();
+        Ok(json!({ "channels": ch }))
+    }
+}
+
+/// A quiet two-second tone on one channel, in the device's own format.
+fn tone(channel: usize, channels: usize, rate: u32) -> Vec<f32> {
+    let frames = rate as usize * 2;
+    let mut v = vec![0f32; frames * channels];
+    for i in 0..frames {
+        let t = i as f32 / rate as f32;
+        // Short fade at both ends avoids a click.
+        let fade = (t * 20.0).min((2.0 - t) * 20.0).clamp(0.0, 1.0);
+        v[i * channels + channel] = (t * 440.0 * std::f32::consts::TAU).sin() * 0.1 * fade;
+    }
+    v
+}
+
+fn play(dev: &IMMDevice, channel: u8) -> windows::core::Result<()> {
+    // SAFETY: shared-mode playback in the mix format. Windows uses 32-bit float
+    // for that format; anything else is refused below before writing. Copies
+    // stay inside the frame count returned by GetBuffer.
+    unsafe {
+        let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
+        let f = client.GetMixFormat()?;
+        let (n, rate, bits) = (
+            (*f).nChannels as usize,
+            (*f).nSamplesPerSec,
+            (*f).wBitsPerSample,
+        );
+        let init = client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 10_000_000, 0, f, None);
+        CoTaskMemFree(Some(f as *const _));
+        init?;
+        if bits != 32 || channel as usize >= n {
+            return Err(E_INVALIDARG.into());
+        }
+        let size = client.GetBufferSize()?;
+        let out: IAudioRenderClient = client.GetService()?;
+        let data = tone(channel as usize, n, rate);
+        let (mut at, frames) = (0usize, data.len() / n);
+        client.Start()?;
+        while at < frames {
+            let room = (size - client.GetCurrentPadding()?) as usize;
+            let k = room.min(frames - at);
+            if k > 0 {
+                let p = out.GetBuffer(k as u32)? as *mut f32;
+                std::ptr::copy_nonoverlapping(data[at * n..].as_ptr(), p, k * n);
+                out.ReleaseBuffer(k as u32, 0)?;
+                at += k;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        while client.GetCurrentPadding()? > 0 {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        client.Stop()
+    }
+}
+
+fn equalizer_file(stop: &Stop) -> PcResult<std::path::PathBuf> {
+    let dir = ps("[string](Get-ItemProperty 'HKLM:\\SOFTWARE\\EqualizerAPO' -ErrorAction SilentlyContinue).ConfigPath", &[], stop)?;
+    let f = std::path::Path::new(&dir).join("config.txt");
+    if dir.is_empty() || !f.is_file() {
+        return Err(PcError::NotAvailable(
+            "Equalizer APO is not installed".into(),
+        ));
+    }
+    Ok(f)
+}
+
+fn read_equalizer(stop: &Stop) -> PcResult<String> {
+    String::from_utf8(
+        std::fs::read(equalizer_file(stop)?).map_err(|e| PcError::Failed(e.to_string()))?,
+    )
+    .map_err(|_| PcError::NotAvailable("the equalizer file has an unusual format".into()))
+}
+
+fn power_plan(stop: &Stop) -> PcResult<String> {
+    let mut c = hidden("powercfg.exe");
+    c.arg("/getactivescheme");
+    run(c, stop, QUICK)?
+        .split_whitespace()
+        .find(|w| w.len() == 36 && w.matches('-').count() == 4)
+        .map(str::to_lowercase)
+        .ok_or_else(|| PcError::Failed("could not read the power plan".into()))
+}
+
+impl Pc for WindowsPc {
+    fn check(&self, check: &Check, stop: &Stop) -> PcResult<Value> {
+        match check {
+            Check::Internet => {
+                let via = proxy(stop).ok().as_ref().and_then(proxy_address);
+                return common(check, via, stop).expect("common check");
+            }
+            Check::Performance => {
+                let mut v = common(check, None, stop).expect("common check")?;
+                v["power_plan"] = power_plan(stop).map(Value::from).unwrap_or(Value::Null);
+                return Ok(v);
+            }
+            Check::SystemInfo => {
+                let mut v = common(check, None, stop).expect("common check")?;
+                if let Ok(m) = ps_json("Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model | ConvertTo-Json -Compress", &[], stop) {
+                    v["maker"] = m["Manufacturer"].clone();
+                    v["model"] = m["Model"].clone();
+                }
+                return Ok(v);
+            }
+            _ => {}
+        }
+        Ok(match check {
+            Check::Proxy => {
+                let mut p = proxy(stop)?;
+                p["server_answers"] = match proxy_address(&p) {
+                    Some(a) => json!(bounded(stop, QUICK, move || answers(&a))?),
+                    None => Value::Null,
+                };
+                p
+            }
+            Check::Dns => json!({
+                // PCs without Wi-Fi have no such service.
+                "wifi_service_running": service_running(Service::Wifi, stop).ok(),
+                "adapters": list(ps_json(ADAPTERS, &[], stop)?),
+            }),
+            Check::Audio => {
+                let running = service_running(Service::Audio, stop)?;
+                let v = with_output(stop, |d| {
+                    // SAFETY: getters on a live interface.
+                    unsafe {
+                        let v = volume(d)?;
+                        let (channels, rate) = mix_format(d)?;
+                        Ok(json!({
+                            "device": device_name(d)?,
+                            "muted": v.GetMute()?.as_bool(),
+                            "volume": percent(v.GetMasterVolumeLevelScalar()?),
+                            "channels": channels,
+                            "sample_rate": rate,
+                        }))
+                    }
+                });
+                let (mut v, has) = match v {
+                    Ok(v) => (v, true),
+                    Err(PcError::NotAvailable(_)) => (json!({}), false),
+                    Err(e) if running => return Err(e),
+                    Err(_) => (json!({}), false),
+                };
+                v["service_running"] = json!(running);
+                v["has_output"] = json!(has);
+                v
+            }
+            Check::SpeakerLevels => with_output(stop, peaks)?,
+            Check::SpeakerTone { channel } => {
+                let c = *channel;
+                let s = stop.clone();
+                let player = std::thread::spawn(move || with_output(&s, move |d| play(d, c)));
+                std::thread::sleep(Duration::from_millis(200));
+                let levels = with_output(stop, peaks);
+                player
+                    .join()
+                    .map_err(|_| PcError::Failed("the test tone crashed".into()))??;
+                levels?
+            }
+            Check::Equalizer => match read_equalizer(stop) {
+                Ok(t) => json!({"installed": true, "config": t}),
+                Err(PcError::NotAvailable(_)) => json!({"installed": false}),
+                Err(e) => return Err(e),
+            },
+            Check::StartupApps => json!({"apps": list(ps_json(STARTUP, &[], stop)?)}),
+            Check::DiskHealth => {
+                let d = list(ps_json(
+                    "ConvertTo-Json -Compress -InputObject @(Get-PhysicalDisk | ForEach-Object { @{name=$_.FriendlyName; health=[string]$_.HealthStatus; kind=[string]$_.MediaType; gb=[math]::Round($_.Size/1GB)} })",
+                    &[], stop)?);
+                json!({ "drives": d })
+            }
+            Check::RecentUpdates => {
+                let d = list(ps_json(
+                    "ConvertTo-Json -Compress -InputObject @(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-WindowsUpdateClient';Id=19} -MaxEvents 15 -ErrorAction SilentlyContinue | ForEach-Object { @{date=$_.TimeCreated.ToString('yyyy-MM-dd'); text=[string]$_.Properties[0].Value} })",
+                    &[], stop)?);
+                json!({ "updates": d })
+            }
+            Check::SystemErrors => {
+                let d = list(ps_json(
+                    "ConvertTo-Json -Compress -InputObject @(Get-WinEvent -FilterHashtable @{LogName='System';Level=1,2;StartTime=(Get-Date).AddDays(-2)} -MaxEvents 15 -ErrorAction SilentlyContinue | ForEach-Object { $m=[string]$_.Message; @{date=$_.TimeCreated.ToString('yyyy-MM-dd HH:mm'); from=$_.ProviderName; text=$m.Substring(0,[math]::Min(200,$m.Length))} })",
+                    &[], stop)?);
+                json!({ "errors": d })
+            }
+            Check::Internet | Check::Performance | Check::SystemInfo => {
+                unreachable!("handled above")
+            }
+        })
+    }
+
+    fn read(&self, setting: &Setting) -> PcResult<Value> {
+        let stop = &Stop::default();
+        Ok(match setting {
+            Setting::SystemProxy => proxy(stop)?["enabled"].clone(),
+            Setting::DnsServers { adapter } => list(ps_json(ADAPTERS, &[], stop)?)
+                .into_iter()
+                .find(|a| a["name"] == adapter.as_str())
+                .map(|a| a["dns"].clone())
+                .ok_or_else(|| PcError::NotAvailable("no such network adapter".into()))?,
+            Setting::ServiceRunning { service } => json!(service_running(*service, stop)?),
+            Setting::StartupApp { name } => list(ps_json(STARTUP, &[], stop)?)
+                .into_iter()
+                .find(|a| a["name"] == name.as_str())
+                .map(|a| a["enabled"].clone())
+                .ok_or_else(|| PcError::NotAvailable("no such startup app".into()))?,
+            // SAFETY: getters on a live interface.
+            Setting::OutputMuted => json!(with_output(stop, |d| unsafe {
+                Ok(volume(d)?.GetMute()?.as_bool())
+            })?),
+            Setting::OutputVolume => json!(percent(with_output(stop, |d| unsafe {
+                volume(d)?.GetMasterVolumeLevelScalar()
+            })?)),
+            Setting::PowerPlan => json!(power_plan(stop)?),
+            Setting::EqualizerConfig => json!(read_equalizer(stop)?),
+        })
+    }
+
+    fn supports(&self, action: &Action) -> bool {
+        action.setting().is_none_or(|s| self.read(s).is_ok())
+    }
+
+    fn write(
+        &self,
+        _: &Permit,
+        setting: &Setting,
+        expected: &Value,
+        value: &Value,
+    ) -> PcResult<()> {
+        if setting.admin_reason().is_some() && !is_admin() {
+            return elevate(&Request::Write {
+                setting: setting.clone(),
+                expected: expected.clone(),
+                value: value.clone(),
+            });
+        }
+        write_now(self, setting, expected, value)
+    }
+
+    fn run(&self, _: &Permit, action: &Action) -> PcResult<()> {
+        match action {
+            Action::ClearDnsCache => {
+                let mut c = hidden("ipconfig.exe");
+                c.arg("/flushdns");
+                run(c, &Stop::default(), QUICK).map(|_| ())
+            }
+            Action::RestartService { service } if is_admin() => restart(*service),
+            Action::RestartService { service } => elevate(&Request::Restart { service: *service }),
+            Action::Set { .. } => Err(PcError::Failed("not a one-time action".into())),
+        }
+    }
+}
+
+fn percent(f: f32) -> u64 {
+    (f.clamp(0.0, 1.0) * 100.0).round() as u64
+}
+
+fn restart(s: Service) -> PcResult<()> {
+    ps(
+        "Restart-Service -Name $env:AM_NAME -Force",
+        &[("AM_NAME", s.windows_name())],
+        &Stop::default(),
+    )
+    .map(|_| ())
+}
+
+fn write_now(pc: &WindowsPc, setting: &Setting, expected: &Value, value: &Value) -> PcResult<()> {
+    setting.check_shape(value).map_err(PcError::Failed)?;
+    if pc.read(setting)? != *expected {
+        return Err(PcError::Failed(
+            "the setting changed in the meantime".into(),
+        ));
+    }
+    let stop = &Stop::default();
+    let on = value.as_bool() == Some(true);
+    let bit = if on { "1" } else { "0" };
+    match setting {
+        Setting::SystemProxy => {
+            ps("Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings' ProxyEnable ([int]$env:AM_VALUE) -Type DWord", &[("AM_VALUE", bit)], stop)?;
+            use windows::Win32::Networking::WinInet::*;
+            // Tells running apps to read the proxy setting again.
+            // SAFETY: both options take no buffer.
+            unsafe {
+                let _ = InternetSetOptionW(None, INTERNET_OPTION_SETTINGS_CHANGED, None, 0);
+                let _ = InternetSetOptionW(None, INTERNET_OPTION_REFRESH, None, 0);
+            }
+        }
+        Setting::DnsServers { adapter } => {
+            let servers: Vec<&str> = value
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            ps("if($env:AM_VALUE){Set-DnsClientServerAddress -InterfaceAlias ([WildcardPattern]::Escape($env:AM_NAME)) -ServerAddresses ($env:AM_VALUE -split ',')}else{Set-DnsClientServerAddress -InterfaceAlias ([WildcardPattern]::Escape($env:AM_NAME)) -ResetServerAddresses}",
+                &[("AM_NAME", adapter), ("AM_VALUE", &servers.join(","))], stop)?;
+        }
+        Setting::ServiceRunning { service } => {
+            ps("if($env:AM_VALUE -eq '1'){Start-Service -Name $env:AM_NAME}else{Stop-Service -Name $env:AM_NAME -Force}",
+                &[("AM_NAME", service.windows_name()), ("AM_VALUE", bit)], stop)?;
+        }
+        Setting::StartupApp { name } => {
+            ps("$k='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run'; if(-not(Test-Path $k)){New-Item $k -Force|Out-Null}; $b=[byte[]]::new(12); if($env:AM_VALUE -eq '1'){$b[0]=2}else{$b[0]=3; [BitConverter]::GetBytes([DateTime]::UtcNow.ToFileTimeUtc()).CopyTo($b,4)}; (Get-Item $k).OpenSubKey('',$true).SetValue($env:AM_NAME,$b,'Binary')",
+                &[("AM_NAME", name), ("AM_VALUE", bit)], stop)?;
+        }
+        // SAFETY: setters on a live interface; the event context may be null.
+        Setting::OutputMuted => with_output(stop, move |d| unsafe {
+            volume(d)?.SetMute(on, std::ptr::null())
+        })?,
+        Setting::OutputVolume => {
+            let v = value.as_u64().unwrap_or(0) as f32 / 100.0;
+            // SAFETY: as above; the value is within 0 and 1.
+            with_output(stop, move |d| unsafe {
+                volume(d)?.SetMasterVolumeLevelScalar(v, std::ptr::null())
+            })?
+        }
+        Setting::PowerPlan => {
+            let mut c = hidden("powercfg.exe");
+            c.args(["/setactive", value.as_str().unwrap_or("")]);
+            run(c, stop, QUICK)?;
+        }
+        Setting::EqualizerConfig => {
+            std::fs::write(equalizer_file(stop)?, value.as_str().unwrap_or(""))
+                .map_err(|e| PcError::Failed(e.to_string()))?
+        }
+    }
+    Ok(())
+}
+
+// ---- Administrator rights, one action at a time ----
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+enum Request {
+    Write {
+        setting: Setting,
+        expected: Value,
+        value: Value,
+    },
+    Restart {
+        service: Service,
+    },
+}
+
+const FLAG: &str = "--elevated-action";
+
+fn is_admin() -> bool {
+    // SAFETY: no arguments, no side effects.
+    unsafe { IsUserAnAdmin() }.as_bool()
+}
+
+/// Starts this same program again with Windows' own permission prompt, for one
+/// typed action, and waits for it to finish.
+fn elevate(r: &Request) -> PcResult<()> {
+    let fail = |e: String| PcError::Failed(e);
+    let exe = std::env::current_exe().map_err(|e| fail(e.to_string()))?;
+    let text = serde_json::to_vec(r).map_err(|e| fail(e.to_string()))?;
+    let args = HSTRING::from(format!("{FLAG} {}", BASE64_URL_SAFE_NO_PAD.encode(text)));
+    let (exe, verb) = (HSTRING::from(exe.as_os_str()), HSTRING::from("runas"));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(exe.as_ptr()),
+        lpParameters: PCWSTR(args.as_ptr()),
+        ..Default::default()
+    };
+    // SAFETY: all strings outlive the call; the process handle is closed below.
+    unsafe {
+        if let Err(e) = ShellExecuteExW(&mut info) {
+            return Err(if e.code() == ERROR_CANCELLED.to_hresult() {
+                PcError::PermissionDeclined
+            } else {
+                win(e)
+            });
+        }
+        let done = WaitForSingleObject(info.hProcess, 90_000);
+        let mut code = 1u32;
+        let got = GetExitCodeProcess(info.hProcess, &mut code);
+        let _ = CloseHandle(info.hProcess);
+        if done != WAIT_OBJECT_0 {
+            return Err(PcError::TimedOut);
+        }
+        got.map_err(win)?;
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(fail("the administrator step failed".into()))
+        }
+    }
+}
+
+/// Entry point of the elevated helper. Returns the exit code, or `None` when
+/// the program was started normally. Accepts only typed actions that really
+/// need administrator rights, and checks the current state again.
+pub fn elevated_main() -> Option<i32> {
+    let mut args = std::env::args().skip(1);
+    if args.next()? != FLAG {
+        return None;
+    }
+    let r = args
+        .next()
+        .and_then(|a| BASE64_URL_SAFE_NO_PAD.decode(a).ok())
+        .and_then(|b| serde_json::from_slice::<Request>(&b).ok());
+    let _permit = Permit::for_elevated_helper();
+    let ok = match r {
+        Some(Request::Write {
+            setting,
+            expected,
+            value,
+        }) if setting.admin_reason().is_some() => {
+            write_now(&WindowsPc, &setting, &expected, &value).is_ok()
+        }
+        Some(Request::Restart { service }) => restart(service).is_ok(),
+        _ => false,
+    };
+    Some(if ok { 0 } else { 1 })
+}
+
+pub fn open(place: crate::case::Place) {
+    use crate::case::Place::*;
+    let page = HSTRING::from(match place {
+        Sound => "ms-settings:sound",
+        Network => "ms-settings:network-status",
+        Storage => "ms-settings:storagesense",
+        StartupApps => "ms-settings:startupapps",
+        Updates => "ms-settings:windowsupdate",
+        Bluetooth => "ms-settings:bluetooth",
+        Printers => "ms-settings:printers",
+    });
+    // SAFETY: a fixed settings link, no parameters.
+    unsafe {
+        ShellExecuteW(
+            None,
+            windows::core::w!("open"),
+            &page,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        );
+    }
+}

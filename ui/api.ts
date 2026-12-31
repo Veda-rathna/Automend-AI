@@ -1,0 +1,86 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+export type Waiting = "nothing" | "answer" | "sound_test" | "approval" | "confirmation" | "closed";
+export type Stage = "understand" | "investigate" | "test" | "explain" | "approve" | "verify" | "finished";
+export type Verdict = "software" | "simple_hardware" | "workshop" | "danger" | "unsure";
+export type Provider = "ollama" | "lm_studio" | "open_ai" | "anthropic" | "gemini" | "custom";
+export type Reply = "works" | "not_fixed" | "new_problem";
+
+export interface Card {
+  title: string;
+  exact: string;
+  before: string;
+  after: string;
+  side_effects: string;
+  undo: string;
+  risk: "normal" | "strong";
+  admin_reason: string | null;
+}
+export interface Theory {
+  id: string;
+  text: string;
+  evidence_for: string[];
+  evidence_against: string[];
+  state: "possible" | "likely" | "confirmed" | "wrong";
+}
+export type CaseEvent =
+  | { kind: "user" | "say" | "problem" | "sound_test"; text: string }
+  | { kind: "checked"; label: string; ok: boolean }
+  | { kind: "theory"; theory: string }
+  | { kind: "verdict"; verdict: Verdict; text: string }
+  | { kind: "proposal"; proposal: { id: string; card: Card; fingerprint: string }; why: string; workaround: boolean; answer: boolean | null }
+  | { kind: "applied"; change_id: string; title: string; before: string; after: string; measured: { label: string; before: string[]; after: string[] } | null }
+  | { kind: "guide"; text: string; steps: string[]; open: string | null }
+  | { kind: "undone"; title: string }
+  | { kind: "finished"; outcome: "solved" | "not_solved"; summary: string[] };
+
+export interface Case {
+  id: string;
+  created: number;
+  title: string;
+  stage: Stage;
+  waiting: Waiting;
+  outcome: "solved" | "not_solved" | null;
+  theories: Theory[];
+  events: CaseEvent[];
+  sent: string[];
+}
+export interface Change {
+  id: string;
+  case_id: string;
+  time: number;
+  action: { type: string };
+  card: Card;
+  state: "started" | "applied" | "failed" | "undone";
+}
+export interface Connection {
+  provider: Provider;
+  model: string;
+  url: string;
+}
+export interface Info {
+  settings: { connection: Connection | null };
+  has_key: boolean;
+  can_fix: boolean;
+  data_folder: string;
+}
+
+export const api = {
+  startCase: (text: string, practice: boolean) => invoke<Case>("start_case", { text, practice }),
+  send: (id: string, text: string) => invoke<void>("send_message", { id, text }),
+  approve: (id: string, fingerprint: string) => invoke<void>("approve", { id, fingerprint }),
+  decline: (id: string) => invoke<void>("decline", { id }),
+  soundTest: (id: string, yes: boolean) => invoke<void>("sound_test", { id, yes }),
+  confirm: (id: string, reply: Reply) => invoke<void>("confirm", { id, reply }),
+  stop: (id: string) => invoke<void>("stop", { id }),
+  undo: (caseId: string, changeId: string) => invoke<void>("undo", { caseId, changeId }),
+  cases: () => invoke<Case[]>("cases"),
+  changes: () => invoke<Change[]>("changes"),
+  info: () => invoke<Info>("info"),
+  listModels: (connection: Connection, key: string) => invoke<string[]>("list_models", { connection, key }),
+  saveSettings: (connection: Connection | null, key: string) => invoke<boolean>("save_settings", { connection, key }),
+  forgetKey: (connection: Connection) => invoke<void>("forget_key", { connection }),
+  openPlace: (place: string) => invoke<void>("open_place", { place }),
+  onCase: (f: (c: Case) => void) => listen<Case>("case", (e) => f(e.payload)),
+};
