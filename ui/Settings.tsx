@@ -4,10 +4,10 @@ import { applyTheme, savedTheme } from "./theme";
 
 const CHOICES: { id: Provider | "none"; name: string; text: string }[] = [
   { id: "none", name: "No AI", text: "Solves the common problems with built-in steps. Works offline." },
-  { id: "chat_gpt", name: "ChatGPT", text: "Uses the ChatGPT plan you already have. You sign in on OpenAI's own page." },
+  { id: "chat_gpt", name: "ChatGPT", text: "Needs a paid plan: Go, Plus, Pro or Business. A free account does not work." },
   { id: "ollama", name: "Ollama", text: "An AI that runs on this PC. Free and private. Install Ollama and a model first." },
   { id: "lm_studio", name: "LM Studio", text: "An AI that runs on this PC. Start its local server first." },
-  { id: "gemini", name: "Google Gemini", text: "Needs a key. On the free tier, Google may use what is sent to improve its products." },
+  { id: "gemini", name: "Google Gemini", text: "Free with a key from aistudio.google.com. On the free tier, Google may use what is sent to improve its products." },
   { id: "open_ai", name: "OpenAI", text: "Needs an API key, which is billed per use. With a ChatGPT plan, choose ChatGPT above." },
   { id: "anthropic", name: "Claude", text: "Needs an API key. This is billed separately from a Claude plan." },
   { id: "custom", name: "Another service", text: "Any service that works like OpenAI's." },
@@ -108,6 +108,7 @@ export function Settings({ info, refresh }: { info: Info; refresh: () => Promise
               : <>
                 <button className="primary" disabled={busy} onClick={() => signIn(false)}>Continue with ChatGPT</button>
                 {account.earlier && <button className="link" disabled={busy} onClick={() => signIn(true)}>Use another account</button>}
+                <small>Only have a free ChatGPT account? Choose Google Gemini or Ollama above, or use AutoMend without AI.</small>
                 <small>AutoMend never sees your password. What it uses counts toward your ChatGPT plan's limits.</small>
               </>)}
           {!local && !chatgpt && (

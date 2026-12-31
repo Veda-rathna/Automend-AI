@@ -111,7 +111,7 @@ An AI helps with problems that the built-in steps don't cover. Pick one under **
 |---|---|---|
 | No AI | Free | Nowhere |
 | Ollama or LM Studio | Free | Stays on your computer |
-| Your ChatGPT plan (Go, Plus, Pro or Business) | Part of your plan's limits | To OpenAI |
+| Your paid ChatGPT plan (Go, Plus, Pro or Business, not Free) | Part of your plan's limits | To OpenAI |
 | Your own key for OpenAI, Claude, Gemini or a similar service | Set by the service | To that service |
 
 Keys are kept in your system's password store. You sign in to ChatGPT on OpenAI's own page, so AutoMend never sees your password. This sign-in is new and has not been tried with many accounts yet.

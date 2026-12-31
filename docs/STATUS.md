@@ -24,7 +24,7 @@ Update this file at the end of every session. Last update: 31 December 2026.
 ## Not tested yet
 
 - AI connections with a live model. Only a stand-in was used.
-- A successful ChatGPT sign-in with a real account. The owner's first try (31 December 2026, v0.1.0) reached the app, and then OpenAI refused the code. Free accounts get that answer. 0.1.1 tries once more with the issued client id, as OpenAI's guide says, and shows OpenAI's error name. OpenAI's preview has an [open report](https://github.com/openai/sign-in-with-chatgpt-devkit/issues/5) that renewal fails after about an hour. The app then asks the user to sign in again.
+- A successful ChatGPT sign-in with a real account. The owner's first try (31 December 2026, v0.1.0) reached the app, and then OpenAI refused the code. It was a Free account, which OpenAI doesn't allow. The app now says so before the sign-in. 0.1.1 tries once more with the issued client id, as OpenAI's guide says, and shows OpenAI's error name. OpenAI's preview has an [open report](https://github.com/openai/sign-in-with-chatgpt-devkit/issues/5) that renewal fails after about an hour. The app then asks the user to sign in again.
 - Starting or restarting the printing and Bluetooth services on Linux, drive health on a real Linux PC, and the password prompt on a Mac without admin rights.
 - The app on a real person's Windows PC. That includes battery wear, printers and the parts check on real laptops.
 - The parts check across a real restart, a Windows reinstall or a real repair.
@@ -34,7 +34,7 @@ Update this file at the end of every session. Last update: 31 December 2026.
 ## Next
 
 1. Let the owner try the Windows installer, starting with the practice PC, and fix what they find
-2. Let the owner try ChatGPT sign-in again with 0.1.1, then publish it and change the README's links
+2. Publish 0.1.1 and change the README's links. ChatGPT sign-in still needs a try with a paid account
 3. Rest of stage 5 in [PLAN.md](PLAN.md): signed installers and updates. Signing costs money, so ask the owner
 4. Stage 6, the phone app, needs its own plan
 

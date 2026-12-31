@@ -374,7 +374,7 @@ pub fn sign_in(
     }
     let r = r.map_err(|e| match e {
         Failed::Because(e) => e,
-        Failed::Refused(_) => "ChatGPT refused to share this account's plan (invalid_grant). This usually means that the plan doesn't include it. It needs a Go, Plus, Pro or Business plan, and a Free account doesn't work. In a work account, the workspace may have to allow it.".into(),
+        Failed::Refused(_) => "ChatGPT refused to share this account's plan (invalid_grant). This usually means that the plan doesn't include it. It needs a Go, Plus, Pro or Business plan, and a Free account doesn't work. With a Free account, choose Google Gemini or Ollama instead. In a work account, the workspace may have to allow it.".into(),
     });
     show_result(&mut page, &r);
     r
