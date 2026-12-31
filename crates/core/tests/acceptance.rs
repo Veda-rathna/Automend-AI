@@ -913,3 +913,53 @@ mod parts_check {
         assert!(compare(&rec, &now(&pc)).other_pc);
     }
 }
+
+#[test]
+fn a_mac_proxy_is_only_turned_off_and_comes_back_exactly() {
+    let s = Setting::NetworkProxy {
+        adapter: "Wi-Fi".into(),
+    };
+    let off = |v: Value| Action::Set {
+        setting: s.clone(),
+        value: v,
+    };
+    let was = json!(["secure_web", "socks"]);
+    let new = || {
+        let r = rig(Fault::None);
+        r.pc.poke(&s, was.clone());
+        r
+    };
+
+    let r = new();
+    let g = &r.engine.gate;
+    assert!(g.propose("c", off(json!(["web"]))).is_err());
+    let p = g.propose("c", off(json!([]))).unwrap();
+    assert_eq!(p.card.before, "On (secure web, socks)");
+    assert_eq!(g.apply(p, "no"), Err(GateError::NotApproved));
+    assert_eq!(r.pc.write_count(), 0);
+    let p = g.propose("c", off(json!([]))).unwrap();
+    let f = p.fingerprint.clone();
+    let c = g.apply(p, &f).unwrap();
+    g.undo(&c.id).unwrap();
+    assert_eq!(r.pc.peek(&s), was);
+
+    let r = new();
+    let p = r.engine.gate.propose("c", off(json!([]))).unwrap();
+    r.pc.poke(&s, json!(["web"]));
+    let f = p.fingerprint.clone();
+    assert!(matches!(
+        r.engine.gate.apply(p, &f),
+        Err(GateError::Unexpected { .. })
+    ));
+
+    let r = new();
+    let p = r.engine.gate.propose("c", off(json!([]))).unwrap();
+    std::fs::remove_dir_all(r.dir.path().join("changes")).unwrap();
+    std::fs::write(r.dir.path().join("changes"), "not a folder").unwrap();
+    let f = p.fingerprint.clone();
+    assert!(matches!(
+        r.engine.gate.apply(p, &f),
+        Err(GateError::BackupFailed(_))
+    ));
+    assert_eq!(r.pc.write_count(), 0);
+}

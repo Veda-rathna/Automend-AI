@@ -45,7 +45,7 @@ This file is the single source of instructions. Google Antigravity reads `AGENTS
 ## Testing rules
 
 - Test repairs on the simulated PC in `sim.rs`, never on the owner's real PC.
-- Never set `AUTOMEND_TEST_WRITES` on a real computer. It makes the Windows tests change real settings and restore them. Only the throwaway CI runner sets it.
+- Never set `AUTOMEND_TEST_WRITES` on a real computer. It makes the Windows, macOS and Linux tests change real settings and restore them. Only the throwaway CI runner sets it.
 - A new repair needs tests for: no change without approval, a failed backup, an unexpected state, and undo.
 - Never skip, delete or weaken a test to make CI pass.
 
@@ -76,11 +76,19 @@ To see the app work without touching the computer, tick "Use a practice PC" on t
 | `crates/core/src/playbooks.rs` | Built-in steps for internet, sound and slow PC; works without AI |
 | `crates/core/src/ai.rs` | AI connections (Claude format, and OpenAI-compatible format) |
 | `crates/core/src/redact.rs` | Removes personal details before anything is sent |
-| `crates/core/src/platform/` | Real checks and changes. Windows is complete, macOS and Linux only look |
+| `crates/core/src/chatgpt.rs` | "Sign in with ChatGPT": sign-in, renewal, requests |
+| `crates/core/src/service.rs` | Service pages and dated repair prices |
+| `crates/core/src/parts.rs` | The parts check and its locked file |
+| `crates/core/src/upgrade.rs` | The upgrade checker's rules and dated part prices |
+| `crates/core/src/platform/` | Real checks and changes: `windows.rs`, and `unix.rs` with `macos.rs` and `linux.rs` |
 | `crates/core/src/sim.rs` | The simulated PC, for tests and practice mode |
 | `crates/core/tests/acceptance.rs` | The safety rules as tests |
 | `src-tauri/src/app.rs` | Commands that the window can call |
 | `ui/` | The window, in React. `api.ts` mirrors the Rust types by hand, so change both together |
+
+## Skills
+
+`find-skills` (from [vercel-labs/skills](https://github.com/vercel-labs/skills), MIT) is in `.agents/skills` for Antigravity and `.claude/skills` for Claude Code. Keep both copies the same. Anyone can publish a skill, so read a skill's files first, then ask the owner before you install it.
 
 ## Style
 

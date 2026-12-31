@@ -27,6 +27,7 @@ AutoMend is a free desktop app for people who don't want to learn about computer
 - **Tells software from hardware.** You learn whether you can fix it at home or need a service center.
 - **Helps you get a fair repair.** You see the brand's official service page, shops near you, and a price range in rupees with its sources and dates.
 - **Notices swapped parts.** Make a locked record before a repair. Afterwards you see which parts are the same, different, or can't be told. It never guesses.
+- **Checks an upgrade before you buy.** Say "I have ₹3,000" and see what helps this PC most. It says yes only when the maker's own page confirms that a part fits.
 - **Works offline.** Built-in steps cover common problems without any AI.
 
 <div align="center">
@@ -41,13 +42,17 @@ AutoMend is a free desktop app for people who don't want to learn about computer
 |---|:---:|:---:|
 | Internet: find the cause | ✅ | ✅ basic |
 | Slow computer: find the cause | ✅ | ✅ basic |
-| Sound, battery, heat, crashes, storage, printers, Bluetooth | ✅ | Guidance only |
-| Automatic fixes with undo | ✅ | Planned |
+| Sound, battery, storage, printers, Bluetooth | ✅ | ✅ |
+| Heat, crashes, screen | ✅ | Guidance |
+| Automatic fixes with undo | ✅ | ✅ sound, DNS, proxy¹ |
 | Service centers and repair prices (India) | ✅ | ✅ |
 | Parts check | ✅ | ✅ fewer parts |
+| Upgrade checker | ✅ | ✅ fewer details |
 | Practice PC | ✅ | ✅ |
 
-Next: an upgrade checker with a budget, sign-in with a ChatGPT plan, and automatic fixes on macOS and Linux. See [the plan](docs/PLAN.md) and [the current status](docs/STATUS.md).
+¹ On Linux also printing and Bluetooth. DNS there needs NetworkManager, and the proxy needs a GNOME-like desktop.
+
+Next: signed installers, automatic updates and a phone app. See [the plan](docs/PLAN.md) and [the current status](docs/STATUS.md).
 
 ## How it keeps you safe
 
@@ -81,9 +86,10 @@ An AI helps with problems that the built-in steps don't cover. Pick one under **
 |---|---|---|
 | No AI | Free | Nowhere |
 | Ollama or LM Studio | Free | Stays on your computer |
+| Your ChatGPT plan (Go, Plus, Pro or Business) | Part of your plan's limits | To OpenAI |
 | Your own key for OpenAI, Claude, Gemini or a similar service | Set by the service | To that service |
 
-Keys are kept in your system's password store. Signing in with a ChatGPT plan is planned.
+Keys are kept in your system's password store. You sign in to ChatGPT on OpenAI's own page, so AutoMend never sees your password. This sign-in is new and has not been tried with many accounts yet.
 
 ## Contribute
 
@@ -106,7 +112,7 @@ cargo clippy --all-targets -- -D warnings
 | `src-tauri` | The desktop shell |
 | `ui` | The window, in React |
 
-Never set `AUTOMEND_TEST_WRITES` on a real computer. It makes the Windows tests change real settings and restore them, and is meant for the throwaway CI machine.
+Never set `AUTOMEND_TEST_WRITES` on a real computer. It makes the tests change real settings and restore them, and is meant for the throwaway CI machine.
 
 </details>
 

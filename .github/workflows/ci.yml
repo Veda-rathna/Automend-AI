@@ -41,7 +41,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - name: Tests
-        run: cargo test
+        run: cargo test -- --show-output
         env:
           # The runner is thrown away afterwards, so real changes and undo can
           # be tested here.

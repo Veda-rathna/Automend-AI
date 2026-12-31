@@ -574,7 +574,12 @@ mod tests {
 
     fn key() -> RsaKeyPair {
         use base64::prelude::BASE64_STANDARD;
-        RsaKeyPair::from_pkcs8(&BASE64_STANDARD.decode(KEY.replace('\n', "")).unwrap()).unwrap()
+        RsaKeyPair::from_pkcs8(
+            &BASE64_STANDARD
+                .decode(KEY.split_whitespace().collect::<String>())
+                .unwrap(),
+        )
+        .unwrap()
     }
 
     fn id_token(claims: Value) -> String {
