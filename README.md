@@ -4,11 +4,11 @@
 
 <br>
 
-<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.1.1/AutoMend-Windows-setup.exe"><img src="docs/images/download-windows.png" width="225" alt="Download for Windows 10 and 11"></a>&nbsp;
-<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.1.1/AutoMend-Mac-Apple-silicon.dmg"><img src="docs/images/download-mac.png" width="225" alt="Download for Mac with an M1 chip or newer"></a>&nbsp;
-<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.1.1/AutoMend-Linux.deb"><img src="docs/images/download-linux.png" width="225" alt="Download for Ubuntu, Debian and Mint"></a>
+<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.2.0/AutoMend-Windows-setup.exe"><img src="docs/images/download-windows.png" width="225" alt="Download for Windows 10 and 11"></a>&nbsp;
+<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.2.0/AutoMend-Mac-Apple-silicon.dmg"><img src="docs/images/download-mac.png" width="225" alt="Download for Mac with an M1 chip or newer"></a>&nbsp;
+<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.2.0/AutoMend-Linux.deb"><img src="docs/images/download-linux.png" width="225" alt="Download for Ubuntu, Debian and Mint"></a>
 
-[Other Linux and checksums](https://github.com/Veda-rathna/Automend-AI/releases/tag/v0.1.1) · [How it works](#how-it-works) · [Safety](#how-it-keeps-you-safe) · [AI is optional](#ai-is-optional) · [Contribute](#contribute)
+[Other Linux and checksums](https://github.com/Veda-rathna/Automend-AI/releases/tag/v0.2.0) · [How it works](#how-it-works) · [Safety](#how-it-keeps-you-safe) · [AI is optional](#ai-is-optional) · [Contribute](#contribute)
 
 [![CI](https://github.com/Veda-rathna/Automend-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/Veda-rathna/Automend-AI/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2f8f63.svg)](LICENSE)
@@ -35,7 +35,7 @@ AutoMend is a free desktop app for people who don't want to learn about computer
 
 ### Know when it needs a repair shop
 
-It tells you if the fault is in the software or the hardware. For hardware you get the brand's official service page, shops near you, and a price range in rupees with its sources and dates.
+It tells you if the fault is in the software or the hardware. For hardware you get the brand's official service page, shops near you, and a price range in rupees with its sources and dates. **Service prep** adds a five-step handover checklist and a printable redacted fault sheet for the technician.
 
 </td>
 </tr>
@@ -61,6 +61,10 @@ Say "I have ₹10,000" and see what helps your PC most. It confirms a part only 
 </tr>
 </table>
 
+### Preventive health check-up and "What changed?"
+
+Run a read-only **PC Check-up** at any time to review drive health, battery wear, free space, startup apps, recent crashes, problem devices, and internet access — with one-click handoff to AutoMend for anything that needs attention. Use **What changed?** to see recent system updates, errors, and AutoMend changes side by side.
+
 ## What works on which system
 
 | | Windows | macOS, Linux |
@@ -68,12 +72,14 @@ Say "I have ₹10,000" and see what helps your PC most. It confirms a part only 
 | Internet: find the cause | ✅ | ✅ basic |
 | Slow computer: find the cause | ✅ | ✅ basic |
 | Sound, battery, storage, printers, Bluetooth | ✅ | ✅ |
+| Camera, failing updates, app crashes | ✅ | Guidance |
 | Heat, crashes, screen | ✅ | Guidance |
+| PC Check-up and "What changed?" | ✅ | ✅ available signals |
 | Automatic fixes with undo | ✅ | ✅ sound, DNS, proxy¹ |
-| Service centers and repair prices (India) | ✅ | ✅ |
+| Service centers, Service prep and repair prices (India) | ✅ | ✅ |
 | Parts check | ✅ | ✅ fewer parts |
 | Upgrade checker | ✅ | ✅ fewer details |
-| Practice PC | ✅ | ✅ |
+| Practice PC (with selectable pretend faults) | ✅ | ✅ |
 
 ¹ On Linux also printing and Bluetooth. DNS there needs NetworkManager, and the proxy needs a GNOME-like desktop.
 
@@ -85,11 +91,11 @@ Next: signed installers, automatic updates and a phone app. See [the plan](docs/
 |---|---|
 | **Your yes comes first** | Every change waits for your click on a card that shows exactly what will happen. One yes covers one change. |
 | **Backup, then change** | The old setting is saved and checked first. If that fails, nothing is changed. |
-| **One-click undo** | If you changed a setting again later, undo leaves your newer choice alone. |
+| **One-click undo** | Undo right inside the conversation or under Changes and undo. If you changed a setting again later, undo leaves your newer choice alone. |
 | **No free hand for the AI** | It can only pick from a short built-in list of actions. It can't run commands. |
 | **Security stays on** | There is no action that turns off your antivirus or firewall. |
 | **You close the case** | Only you can mark a problem as solved. |
-| **Private by default** | Names and similar details are removed before anything goes to an online AI, and you can see what was sent. |
+| **Private by default** | Names, emails, and similar details are removed before anything goes to an online AI or is copied as a summary, and you can see what was sent. |
 
 ## Build it yourself
 
@@ -105,7 +111,7 @@ npm run tauri build    # make an installer
 
 ## AI is optional
 
-An AI helps with problems that the built-in steps don't cover. Pick one under **Settings**:
+An AI helps with problems that the built-in steps don't cover. Connect one or more under **Settings**, and switch between them (or **No AI**) right from the chat box:
 
 | Choice | Cost | Where your text goes |
 |---|---|---|
