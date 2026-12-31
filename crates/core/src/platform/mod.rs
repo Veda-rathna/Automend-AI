@@ -31,6 +31,12 @@ pub struct OtherPc;
 #[cfg(not(windows))]
 impl Pc for OtherPc {
     fn check(&self, check: &Check, stop: &Stop) -> PcResult<Value> {
+        if *check == Check::Specs {
+            #[cfg(target_os = "macos")]
+            return macos::specs(stop);
+            #[cfg(not(target_os = "macos"))]
+            return bounded(stop, Duration::from_secs(20), linux::specs);
+        }
         common(check, None, stop).unwrap_or_else(|| {
             Err(PcError::NotAvailable(
                 "this check works on Windows only for now".into(),

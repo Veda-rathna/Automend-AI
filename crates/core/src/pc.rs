@@ -38,6 +38,8 @@ pub enum Check {
     ProblemDevices,
     Printers,
     Bluetooth,
+    /// Parts that matter for an upgrade.
+    Specs,
 }
 
 impl Check {
@@ -61,6 +63,7 @@ impl Check {
             Check::ProblemDevices => "Looking for parts that report a problem",
             Check::Printers => "Checking your printers",
             Check::Bluetooth => "Checking Bluetooth",
+            Check::Specs => "Reading memory, drives and graphics",
         }
     }
 

@@ -188,6 +188,33 @@ fn parts(v: &Value) -> Vec<Part> {
     .collect()
 }
 
+/// The model is the name people know. Lenovo keeps it in another place.
+const SPECS: &str = "$c=Get-CimInstance Win32_ComputerSystem; $m=[string]$c.Model; \
+    if($c.Manufacturer -match 'lenovo'){ $v=[string](Get-CimInstance Win32_ComputerSystemProduct).Version; if($v){$m=$v} }; \
+    $n=try{(Get-Partition -DriveLetter $env:SystemDrive[0]).DiskNumber}catch{-1}; \
+    @{laptop=$(switch($c.PCSystemType){1{$false}2{$true}default{$null}}); maker=[string]$c.Manufacturer; model=$m; \
+      processor=[string]@(Get-CimInstance Win32_Processor)[0].Name; \
+      graphics=@(Get-CimInstance Win32_VideoController | ForEach-Object {[string]$_.Name}); \
+      sticks=@(Get-CimInstance Win32_PhysicalMemory | ForEach-Object { @{gb=[int]($_.Capacity/1GB); ddr=[int]$_.SMBIOSMemoryType} }); \
+      drives=@(Get-PhysicalDisk | Where-Object {[string]$_.BusType -ne 'USB'} | ForEach-Object { \
+        @{name=[string]$_.FriendlyName; kind=[string]$_.MediaType; bus=[string]$_.BusType; gb=[int]($_.Size/1e9); system=([string]$_.DeviceId -eq [string]$n)} })} | \
+    ConvertTo-Json -Compress -Depth 4";
+
+/// Numbers from the SMBIOS standard. Anything else stays unknown.
+fn memory_type(n: Option<u64>) -> Option<&'static str> {
+    Some(match n? {
+        24 => "DDR3",
+        26 => "DDR4",
+        34 => "DDR5",
+        27 => "LPDDR",
+        28 => "LPDDR2",
+        29 => "LPDDR3",
+        30 => "LPDDR4",
+        35 => "LPDDR5",
+        _ => return None,
+    })
+}
+
 /// Adds up the packs, and leaves the wear out when the numbers make no sense.
 fn battery(v: Value) -> Value {
     let packs = list(v["packs"].clone());
@@ -552,6 +579,25 @@ impl Pc for WindowsPc {
                 // Windows cannot list printers while the service is stopped.
                 "printers": ps_json(PRINTERS, &[], stop).map(list).unwrap_or_default(),
             }),
+            Check::Specs => {
+                let mut v = ps_json(SPECS, &[], stop)?;
+                for k in ["sticks", "drives", "graphics"] {
+                    v[k] = json!(list(v[k].clone()));
+                }
+                for s in v["sticks"].as_array_mut().into_iter().flatten() {
+                    s["ddr"] = json!(memory_type(s["ddr"].as_u64()));
+                }
+                let perf = common(&Check::Performance, None, stop)
+                    .expect("common check")
+                    .ok();
+                let perf = |k: &str| perf.as_ref().map(|p| p[k].clone()).unwrap_or_default();
+                v["free_percent"] = perf("system_drive_free_percent");
+                v["memory_percent"] = perf("memory_percent");
+                v["battery_percent"] = ps_json(BATTERY, &[], stop)
+                    .map(|b| battery(b)["health_percent"].clone())
+                    .unwrap_or_default();
+                v
+            }
             Check::Bluetooth => {
                 let mut v = ps_json(BLUETOOTH, &[], stop)?;
                 v["service_running"] = json!(service_running(Service::Bluetooth, stop).ok());

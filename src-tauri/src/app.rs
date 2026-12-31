@@ -435,7 +435,11 @@ pub fn run() {
             crate::parts::parts_export,
             crate::parts::parts_compare,
             crate::parts::parts_example,
-            crate::parts::print_page
+            crate::parts::print_page,
+            crate::upgrade::my_pc,
+            crate::upgrade::upgrade_answer,
+            crate::upgrade::open_specs_search,
+            crate::upgrade::save_maker_page
         ])
         .run(tauri::generate_context!())
         .expect("AutoMend could not start");

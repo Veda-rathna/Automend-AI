@@ -322,6 +322,16 @@ impl Brain for Playbook {
                     text: "Only a person looking at the damage can say more. A service center can tell you if it is worth repairing.".into(),
                 })
             }
+            Area::Unknown
+                if case
+                    .reported
+                    .last()
+                    .is_some_and(|t| t.to_lowercase().contains("upgrad")) =>
+            {
+                return Ok(Step::Ask {
+                    question: "For new parts, open Upgrades on the left. It checks what fits your PC and your budget. If something isn't working, tell me what happens.".into(),
+                })
+            }
             Area::Unknown => {
                 return Ok(Step::Ask {
                     question: "Without an AI connected, I know problems with internet, sound, speed, battery, heat, crashes, screen, storage, printers and Bluetooth. Which one is closest? For anything else, connect an AI under Settings. A free local one works too.".into(),

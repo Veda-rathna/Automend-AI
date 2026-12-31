@@ -36,13 +36,46 @@ export interface PartsSaved {
   strong: string[];
   weak: string[];
 }
+export interface Prices {
+  low: number;
+  high: number;
+  sources: { name: string; date: string; url: string; low: number; high: number }[];
+}
+export interface Specs {
+  laptop: boolean | null;
+  maker: string;
+  model: string;
+  processor: string;
+  graphics: string[];
+  sticks: { gb: number; ddr: string | null }[];
+  drives: { name: string; kind: string; bus: string; gb: number; system: boolean }[];
+  free_percent: number | null;
+  memory_percent: number | null;
+  battery_percent: number | null;
+}
+export interface MakerFacts {
+  max_memory: { value: number; quote: string } | null;
+  slots: { value: number; quote: string } | null;
+  soldered: string | null;
+  time: number;
+}
+export interface Advice {
+  title: string;
+  fit: "yes" | "no" | "cant_confirm" | "not_needed";
+  answer: string;
+  because: { text: string; source: string }[];
+  check: string[];
+  prices: Prices | null;
+  money: "fits" | "tight" | "too_much" | null;
+  needs_page: boolean;
+}
 export interface ServiceCard {
   part: string;
   part_name: string;
   brand: string | null;
   model: string | null;
   brand_page: string | null;
-  prices: { low: number; high: number; sources: { name: string; date: string; url: string; low: number; high: number }[] } | null;
+  prices: Prices | null;
   map_words: string;
 }
 export type CaseEvent =
@@ -115,5 +148,9 @@ export const api = {
   partsCompare: (file: string | null, key: string) => invoke<PartsReport>("parts_compare", { file, key }),
   partsExample: () => invoke<PartsReport>("parts_example"),
   printPage: () => invoke<void>("print_page"),
+  myPc: (practice: boolean) => invoke<{ specs: Specs; page: MakerFacts | null }>("my_pc", { practice }),
+  upgradeAnswer: (question: string, specs: Specs) => invoke<{ text: string; list: Advice[] }>("upgrade_answer", { question, specs }),
+  openSpecsSearch: (model: string) => invoke<void>("open_specs_search", { model }),
+  saveMakerPage: (text: string, model: string) => invoke<MakerFacts>("save_maker_page", { text, model }),
   onCase: (f: (c: Case) => void) => listen<Case>("case", (e) => f(e.payload)),
 };

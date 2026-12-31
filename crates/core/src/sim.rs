@@ -242,6 +242,12 @@ impl Pc for SimPc {
                 "service_running": self.on(&Setting::ServiceRunning { service: Service::Bluetooth }),
                 "radio": true, "radio_ok": true,
             }),
+            Check::Specs => json!({
+                "laptop": true, "maker": "HP", "model": "HP Practice 15-ab100", "processor": "Practice processor",
+                "graphics": ["Practice graphics"], "sticks": [{"gb": 8, "ddr": "DDR4"}],
+                "drives": [{"name": "Practice hard disk", "kind": "HDD", "bus": "SATA", "gb": 1000, "system": true}],
+                "free_percent": 40, "memory_percent": 86, "battery_percent": 58,
+            }),
             Check::RecentUpdates => json!({"updates": []}),
             Check::SystemErrors => json!({"errors": [{"text": *self.log_text.lock().unwrap()}]}),
         })

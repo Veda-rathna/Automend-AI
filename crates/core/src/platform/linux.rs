@@ -1,6 +1,7 @@
 //! Linux looks. Everything here is readable without administrator rights.
 
 use crate::parts::{Kind, Part};
+use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
 
@@ -104,6 +105,70 @@ pub fn parts() -> Vec<Part> {
         out.push(Part::new(Kind::Processor, name.1, "", "system"));
     }
     out
+}
+
+/// A laptop, by the chassis number from the SMBIOS standard.
+pub fn laptop() -> Option<bool> {
+    match text("/sys/class/dmi/id/chassis_type").parse().ok()? {
+        8..=10 | 14 | 31 | 32 => Some(true),
+        3..=7 | 13 | 35 | 36 => Some(false),
+        _ => None,
+    }
+}
+
+/// The type and size of single memory sticks need administrator rights, so
+/// they stay unknown.
+pub fn specs() -> Value {
+    let root = text("/proc/mounts")
+        .lines()
+        .find_map(|l| {
+            let mut w = l.split_whitespace();
+            let dev = w.next()?;
+            (w.next()? == "/").then(|| dev.trim_start_matches("/dev/").to_string())
+        })
+        .unwrap_or_default();
+    let drives: Vec<_> = folders("/sys/block")
+        .into_iter()
+        .filter_map(|d| {
+            let id = d.file_name()?.to_string_lossy().into_owned();
+            let place = fs::canonicalize(&d).ok()?;
+            let place = place.to_string_lossy();
+            let model = text(d.join("device/model"));
+            if model.is_empty() || place.contains("/usb") {
+                return None;
+            }
+            let hdd = text(d.join("queue/rotational")) == "1";
+            Some(json!({
+                "name": model,
+                "kind": if hdd { "HDD" } else { "SSD" },
+                "bus": if place.contains("/nvme") { "NVMe" } else if place.contains("/ata") { "SATA" } else { "" },
+                "gb": text(d.join("size")).parse::<u64>().unwrap_or(0) * 512 / 1_000_000_000,
+                "system": root.starts_with(&id),
+            }))
+        })
+        .collect();
+    let cpu = text("/proc/cpuinfo");
+    let battery = folders("/sys/class/power_supply")
+        .into_iter()
+        .filter(|b| text(b.join("type")) == "Battery" && text(b.join("scope")) != "Device")
+        .find_map(|b| {
+            let n = |k: &str| text(b.join(k)).parse::<u64>().ok();
+            let (d, f) = n("energy_full_design")
+                .zip(n("energy_full"))
+                .or(n("charge_full_design").zip(n("charge_full")))?;
+            super::wear(d, f)
+        });
+    let perf = super::performance();
+    json!({
+        "laptop": laptop(),
+        "maker": text("/sys/class/dmi/id/sys_vendor"),
+        "model": text("/sys/class/dmi/id/product_name"),
+        "processor": cpu.lines().find_map(|l| l.strip_prefix("model name")?.split_once(':')).map(|x| x.1.trim()).unwrap_or(""),
+        "drives": drives,
+        "free_percent": perf["system_drive_free_percent"],
+        "memory_percent": perf["memory_percent"],
+        "battery_percent": battery,
+    })
 }
 
 #[cfg(test)]

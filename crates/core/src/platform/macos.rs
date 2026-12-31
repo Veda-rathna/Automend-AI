@@ -3,7 +3,7 @@
 use super::run;
 use crate::parts::{Kind, Part};
 use crate::pc::*;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::process::Command;
 use std::time::Duration;
 
@@ -93,6 +93,38 @@ fn from_report(v: &Value) -> Vec<Part> {
     out
 }
 
+/// Apple's own numbers. The memory of Apple silicon is part of the chip.
+pub fn specs(stop: &Stop) -> PcResult<Value> {
+    let v = report(&["SPHardwareDataType", "SPPowerDataType"], stop)?;
+    let h = &v["SPHardwareDataType"][0];
+    let t = |k: &str| h[k].as_str().unwrap_or("");
+    let gb = t("physical_memory")
+        .split_whitespace()
+        .next()
+        .and_then(|n| n.parse::<u32>().ok());
+    let ddr = (!t("chip_type").is_empty()).then_some("LPDDR (built into the chip)");
+    let sticks: Vec<_> = gb.iter().map(|gb| json!({"gb": gb, "ddr": ddr})).collect();
+    let name = t("machine_name");
+    let mut wear = None;
+    each(&v["SPPowerDataType"], &mut |b| {
+        let c = &b["sppower_battery_health_info"]["sppower_battery_health_maximum_capacity"];
+        if let Some(c) = c.as_str() {
+            wear = c.trim_end_matches('%').parse::<u64>().ok();
+        }
+    });
+    let perf = super::performance();
+    Ok(json!({
+        "laptop": name.contains("MacBook"),
+        "maker": "Apple",
+        "model": format!("{name} {}", t("machine_model")),
+        "processor": format!("{}{}", t("chip_type"), t("cpu_type")),
+        "sticks": sticks,
+        "free_percent": perf["system_drive_free_percent"],
+        "memory_percent": perf["memory_percent"],
+        "battery_percent": wear,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -100,5 +132,8 @@ mod tests {
         let p = super::parts(&crate::pc::Stop::default()).unwrap();
         println!("{p:#?}");
         assert!(!p.is_empty());
+        let s = super::specs(&crate::pc::Stop::default()).unwrap();
+        println!("{s:#}");
+        assert!(crate::upgrade::Specs::from_reading(&s).is_some());
     }
 }

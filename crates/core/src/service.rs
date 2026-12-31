@@ -214,17 +214,31 @@ pub fn card(part: Part, system: Option<&Value>) -> ServiceCard {
 
 /// The app opens only pages that are written in this file.
 pub fn known_page(url: &str) -> bool {
-    BRANDS.iter().any(|b| b.2 == url) || [BIT, HUB, CNC].iter().any(|s| s.2 == url)
+    crate::upgrade::known_page(url)
+        || BRANDS.iter().any(|b| b.2 == url)
+        || [BIT, HUB, CNC].iter().any(|s| s.2 == url)
 }
 
-/// A Google Maps search, with everything the user typed safely encoded.
+/// A Google Maps search.
 pub fn map_link(words: &str, city: &str) -> String {
-    let q: String = format!("{} {}", words.trim(), city.trim())
-        .trim()
-        .chars()
-        .take(120)
-        .collect();
-    let mut out = String::from("https://www.google.com/maps/search/?api=1&query=");
+    link(
+        "https://www.google.com/maps/search/?api=1&query=",
+        &format!("{} {}", words.trim(), city.trim()),
+    )
+}
+
+/// A Google search for the maker's own data of one model.
+pub fn specs_link(model: &str) -> String {
+    link(
+        "https://www.google.com/search?q=",
+        &format!("{model} official specifications maximum memory slots"),
+    )
+}
+
+/// Everything the user typed is encoded, so it can't change the address.
+fn link(start: &str, words: &str) -> String {
+    let q: String = words.trim().chars().take(120).collect();
+    let mut out = String::from(start);
     for b in q.bytes() {
         if b.is_ascii_alphanumeric() {
             out.push(b as char)

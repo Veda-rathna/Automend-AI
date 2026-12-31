@@ -30,6 +30,7 @@ fn every_look_works() {
         Check::ProblemDevices,
         Check::Printers,
         Check::Bluetooth,
+        Check::Specs,
     ] {
         let r = WindowsPc.check(&c, &stop);
         println!("{c:?}: {r:?}");
@@ -37,6 +38,9 @@ fn every_look_works() {
     }
     let dns = WindowsPc.check(&Check::Dns, &stop).unwrap();
     assert!(dns["adapters"].is_array());
+    let specs = WindowsPc.check(&Check::Specs, &stop).unwrap();
+    let specs = automend_core::upgrade::Specs::from_reading(&specs).expect("readable specs");
+    assert!(specs.drives.iter().any(|d| d.system), "{specs:?}");
     let net = WindowsPc.check(&Check::Internet, &stop).unwrap();
     assert_eq!(net["finds_names"], true, "{net}");
 }

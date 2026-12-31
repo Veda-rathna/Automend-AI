@@ -17,6 +17,7 @@ pub mod redact;
 pub mod service;
 pub mod sim;
 pub mod store;
+pub mod upgrade;
 
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()

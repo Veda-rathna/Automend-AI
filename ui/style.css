@@ -122,7 +122,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .ask dd { overflow-wrap: anywhere; white-space: pre-wrap; }
 .warn { display: flex; gap: .6rem; font-size: .92rem; color: var(--warn) !important; }
 .warn svg { margin-top: .15rem; }
-.service .price { font-size: 1.5rem; font-weight: 600; letter-spacing: -.02em; }
+.price { font-size: 1.5rem; font-weight: 600; letter-spacing: -.02em; }
 .service ol { padding-left: 1.3rem; display: grid; gap: .35rem; }
 .service .fold { margin-top: .4rem; }
 .hint.left { text-align: left; }
@@ -180,6 +180,20 @@ button.link:hover { background: none; text-decoration: underline; }
 .tag.not_found { color: var(--warn); }
 .list small { display: block; }
 .page .problem { width: 100%; color: var(--bad); }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; }
+.card > div { width: 100%; }
+.price { color: var(--ink) !important; }
+.tag.yes { color: var(--accent-text); }
+.tag.no { background: var(--bad-bg); color: var(--bad); }
+.tag.cant_confirm { color: var(--warn); }
+.page .examples { justify-content: flex-start; }
+.paste { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: .6rem .75rem; resize: vertical; }
+.facts { border: 1px solid var(--line); border-radius: 14px; }
+.facts > div { display: grid; grid-template-columns: 9rem 1fr; gap: 1rem; padding: .6rem 1.1rem; }
+.facts > div + div { border-top: 1px solid var(--line); }
+.facts dt { color: var(--quiet); }
+.facts dd { white-space: pre-line; overflow-wrap: anywhere; }
+.facts .unknown { color: var(--quiet); }
 @media print { .side, .rail, .toast, .page button, .no-print { display: none !important; } .app { display: block; height: auto; } :root { --bg: #fff; --ink: #000; --soft: #222; --panel: #fff; --code: #fff; } }
 svg.in { width: 1rem; height: 1rem; vertical-align: -.15rem; margin-right: .25rem; }
 .check { display: flex; align-items: center; gap: .6rem; cursor: pointer; }

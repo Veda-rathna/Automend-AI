@@ -2,6 +2,7 @@
 
 mod app;
 mod parts;
+mod upgrade;
 
 fn main() {
     // The elevated helper is this same program with one typed action. It must

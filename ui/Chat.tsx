@@ -1,6 +1,7 @@
-import { ArrowUp, Check, ChevronRight, FlaskConical, MapPin, ShieldAlert, Square, Undo2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowUp, Check, FlaskConical, MapPin, ShieldAlert, Square, Undo2 } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type Case, type CaseEvent, type Info, type ServiceCard, type Theory, type Verdict } from "./api";
+import { Fold, rupees, Sources, type Guard } from "./Shared";
 import { Text } from "./Text";
 
 const VERDICTS: Record<Verdict, string> = {
@@ -16,7 +17,6 @@ const STRONG = {
 };
 const EXAMPLES = ["My internet is not working", "There is no sound", "My PC is very slow", "My battery drains fast", "My printer does not print"];
 
-type Guard = (work: Promise<unknown>) => Promise<void>;
 interface Props {
   c: Case | null;
   practice: boolean;
@@ -153,15 +153,6 @@ function group(events: CaseEvent[]): (Slot | { i: number; e: Checked }[])[] {
   return out;
 }
 
-function Fold({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <details className="fold">
-      <summary>{title}<ChevronRight /></summary>
-      <div className="inside">{children}</div>
-    </details>
-  );
-}
-
 function Checks({ list, live }: { list: Checked[]; live: boolean }) {
   const title = live || list.length === 1 ? list[list.length - 1].label : `Ran ${list.length} checks`;
   return (
@@ -239,8 +230,6 @@ function Item({ e, c, guard, asking }: { e: CaseEvent; c: Case; guard: Guard; as
   }
 }
 
-const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
-
 function Service({ card, guard }: { card: ServiceCard; guard: Guard }) {
   const [city, setCity] = useState(() => localStorage.getItem("city") ?? "");
   const { prices } = card;
@@ -252,13 +241,7 @@ function Service({ card, guard }: { card: ServiceCard; guard: Guard }) {
         <div>
           <p className="price">{rupees(prices.low)} to {rupees(prices.high)}</p>
           <p className="hint left">What repair shops in India list for ordinary laptops. This is not a quote. MacBooks, touch screens and gaming laptops cost more, and brand centers often do too.</p>
-          <Fold title="Where these prices come from">
-            <ul>
-              {prices.sources.map((s) => (
-                <li key={s.url}><button className="link" onClick={() => guard(api.openPage(s.url))}>{s.name}</button>, {s.date}: {rupees(s.low)} to {rupees(s.high)}</li>
-              ))}
-            </ul>
-          </Fold>
+          <Sources prices={prices} guard={guard} />
         </div>
       ) : (
         <p>I have no price that I can back up for this. Ask for a written price before you agree.</p>
