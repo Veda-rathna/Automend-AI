@@ -30,6 +30,8 @@ It works without AI. You can also connect Ollama or LM Studio on your own PC, or
 
 ## For developers
 
+Working with an AI coding tool? [AGENTS.md](AGENTS.md) has the rules, [docs/PLAN.md](docs/PLAN.md) the plan and [docs/STATUS.md](docs/STATUS.md) the current state.
+
 You need Rust, Node 22 and the [Tauri requirements](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
