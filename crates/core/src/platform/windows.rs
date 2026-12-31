@@ -859,6 +859,7 @@ pub fn open(place: crate::case::Place) {
         Bluetooth => "ms-settings:bluetooth",
         Printers => "ms-settings:printers",
         Battery => "ms-settings:batterysaver",
+        Camera => "ms-settings:privacy-webcam",
     });
 }
 

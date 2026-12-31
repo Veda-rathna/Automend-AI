@@ -8,5 +8,9 @@ export function applyTheme(t: Theme) {
   localStorage.setItem("theme", t);
   document.documentElement.dataset.theme = t;
   // The title bar belongs to the system and is told separately.
-  void getCurrentWindow().setTheme(t).catch(() => {});
+  try {
+    void getCurrentWindow().setTheme(t).catch(() => {});
+  } catch {
+    // Running outside Tauri (e.g. dev browser preview).
+  }
 }

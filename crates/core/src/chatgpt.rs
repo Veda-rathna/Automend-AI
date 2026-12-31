@@ -182,7 +182,7 @@ fn wait_for_browser(
     l: &TcpListener,
     state: &str,
     stop: &Stop,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<(TcpStream, Vec<(String, String)>), String> {
     l.set_nonblocking(true).map_err(|e| e.to_string())?;
     let end = Instant::now() + Duration::from_secs(300);
     loop {
@@ -199,26 +199,40 @@ fn wait_for_browser(
         let q = read_request(&mut c).unwrap_or_default();
         // Anything on this PC can knock here. Only the answer that carries this
         // attempt's secret counts.
-        let ours = q.iter().any(|(k, v)| k == "state" && v == state);
-        let (status, text) = if ours {
-            ("200 OK", "You can close this page and go back to AutoMend.")
-        } else {
-            ("404 Not Found", "Nothing here.")
-        };
-        let _ = write!(c, "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n{text}", text.len());
-        if ours {
-            return Ok(q);
+        if q.iter().any(|(k, v)| k == "state" && v == state) {
+            return Ok((c, q));
         }
+        reply(&mut c, "404 Not Found", "", "Nothing here.");
     }
+}
+
+fn reply(c: &mut TcpStream, status: &str, header: &str, text: &str) {
+    let _ = write!(c, "HTTP/1.1 {status}\r\n{header}Content-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n{text}", text.len());
+}
+
+/// Tells the person in the browser how it really ended. Also takes the used
+/// code out of the address bar, so that it isn't in a screenshot.
+fn show_result(c: &mut TcpStream, r: &Result<Account, String>) {
+    let (title, text) = match r {
+        Ok(_) => (
+            "Signed in",
+            "You can close this page and go back to AutoMend.",
+        ),
+        Err(e) => ("Not signed in", e.as_str()),
+    };
+    let text = text.replace('&', "&amp;").replace('<', "&lt;");
+    reply(c, "200 OK", "", &format!("<!doctype html><meta name=viewport content=\"width=device-width\"><title>AutoMend</title><style>body{{font:18px/1.5 system-ui,sans-serif;max-width:32rem;margin:20vh auto;padding:0 1.5rem;color-scheme:light dark}}</style><h1>{title}</h1><p>{text}</p><script>history.replaceState(null,\"\",\"/\")</script>"));
 }
 
 fn read_request(c: &mut TcpStream) -> Option<Vec<(String, String)>> {
     c.set_nonblocking(false).ok()?;
     c.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+    let mut r = BufReader::new(c.take(64 * 1024));
     let mut line = String::new();
-    BufReader::new(c.take(16 * 1024))
-        .read_line(&mut line)
-        .ok()?;
+    r.read_line(&mut line).ok()?;
+    // Read the rest too. Closing with unread data can drop our reply.
+    let mut rest = String::new();
+    while r.read_line(&mut rest).is_ok_and(|n| n > 2) {}
     let target = line.strip_prefix("GET ")?.split(' ').next()?;
     let (path, query) = target.split_once('?')?;
     (path == PATH).then(|| {
@@ -288,6 +302,49 @@ fn check_id(
     Ok(claims)
 }
 
+/// One trip to the browser and back.
+struct Attempt<'a> {
+    servers: &'a Servers,
+    client: Option<&'a str>,
+    redirect: &'a str,
+    state: String,
+    nonce: String,
+    verifier: String,
+}
+
+enum Failed {
+    /// OpenAI issued this client id but refused the code. Its guide says to
+    /// start again with that id.
+    Refused(String),
+    Because(String),
+}
+
+impl From<String> for Failed {
+    fn from(e: String) -> Self {
+        Self::Because(e)
+    }
+}
+
+impl From<&str> for Failed {
+    fn from(e: &str) -> Self {
+        Self::Because(e.into())
+    }
+}
+
+/// OpenAI's own short error name, for example `invalid_grant`. Anything else
+/// is left out, because it could hold something private.
+fn error_name(v: &Value) -> &str {
+    v["error"]
+        .as_str()
+        .or(v["error"]["code"].as_str())
+        .filter(|e| known_shape(e))
+        .unwrap_or("no reason given")
+}
+
+fn known_shape(e: &str) -> bool {
+    (1..=48).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+}
+
 /// The whole sign-in. `host` is a random name for this installation, and
 /// `known` the client id and person of an earlier sign-in.
 pub fn sign_in(
@@ -300,93 +357,147 @@ pub fn sign_in(
     let l = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let port = l.local_addr().map_err(|e| e.to_string())?.port();
     let redirect = format!("http://127.0.0.1:{port}{PATH}");
-    let (state, nonce, verifier) = (random()?, random()?, random()?);
-    let challenge = B64.encode(Sha256::digest(&verifier));
-    let mut q = vec![
-        ("client_id", known.map_or("dynamic_agent_client", |k| k.0)),
-        ("ext_agent_host_id", host),
-        ("response_type", "code"),
-        ("redirect_uri", &redirect),
-        ("scope", SCOPES),
-        ("resource", API),
-        ("state", &state),
-        ("nonce", &nonce),
-        ("code_challenge_method", "S256"),
-        ("code_challenge", &challenge),
-    ];
-    if known.is_none() {
-        q.push(("agent_name_hint", "AutoMend"));
-    }
-    open(&format!(
-        "{}/api/accounts/authorize?{}",
-        servers.auth,
-        form(&q)
-    ))?;
 
-    let back = wait_for_browser(&l, &state, stop)?;
-    drop(l);
-    let field = |k: &str| back.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-    match field("error") {
-        Some("access_denied") => {
-            return Err("You didn't allow AutoMend to use ChatGPT. Nothing was connected.".into())
-        }
-        Some(_) => return Err("ChatGPT could not finish the sign-in. Please try again.".into()),
-        None => {}
+    let first = Attempt::new(servers, known.map(|k| k.0), &redirect)?;
+    open(&first.url(host))?;
+    let (mut page, back) = wait_for_browser(&l, &first.state, stop)?;
+    let mut r = first.finish(&back, known.map(|k| k.1));
+    if let Err(Failed::Refused(id)) = &r {
+        let id = id.clone();
+        let again = Attempt::new(servers, Some(&id), &redirect)?;
+        let to = format!("Location: {}\r\n", again.url(host));
+        reply(&mut page, "302 Found", &to, "");
+        drop(page);
+        let (p, back) = wait_for_browser(&l, &again.state, stop)?;
+        page = p;
+        r = again.finish(&back, known.map(|k| k.1));
     }
-    let code = field("code").ok_or("ChatGPT sent no answer. Please try again.")?;
-    let client = field("client_id")
-        .or(known.map(|k| k.0))
-        .ok_or("ChatGPT sent no answer. Please try again.")?;
+    let r = r.map_err(|e| match e {
+        Failed::Because(e) => e,
+        Failed::Refused(_) => "ChatGPT refused to share this account's plan (invalid_grant). This usually means that the plan doesn't include it. It needs a Go, Plus, Pro or Business plan, and a Free account doesn't work. With a Free account, choose Google Gemini or Ollama instead. In a work account, the workspace may have to allow it.".into(),
+    });
+    show_result(&mut page, &r);
+    r
+}
 
-    let (status, t) = post_form(
-        &format!("{}/api/accounts/oauth/token", servers.auth),
-        &[
-            ("grant_type", "authorization_code"),
-            ("client_id", client),
-            ("code", code),
-            ("code_verifier", &verifier),
-            ("redirect_uri", &redirect),
+impl<'a> Attempt<'a> {
+    fn new(
+        servers: &'a Servers,
+        client: Option<&'a str>,
+        redirect: &'a str,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            servers,
+            client,
+            redirect,
+            state: random()?,
+            nonce: random()?,
+            verifier: random()?,
+        })
+    }
+
+    fn url(&self, host: &str) -> String {
+        let challenge = B64.encode(Sha256::digest(&self.verifier));
+        let mut q = vec![
+            ("client_id", self.client.unwrap_or("dynamic_agent_client")),
+            ("ext_agent_host_id", host),
+            ("response_type", "code"),
+            ("redirect_uri", self.redirect),
+            ("scope", SCOPES),
             ("resource", API),
-        ],
-    )?;
-    if status != 200 {
-        return Err("ChatGPT did not accept the sign-in. Please try again.".into());
+            ("state", &self.state),
+            ("nonce", &self.nonce),
+            ("code_challenge_method", "S256"),
+            ("code_challenge", &challenge),
+        ];
+        if self.client.is_none() {
+            q.push(("agent_name_hint", "AutoMend"));
+        }
+        format!("{}/api/accounts/authorize?{}", self.servers.auth, form(&q))
     }
-    let about = get(
-        &format!("{}/.well-known/openid-configuration", servers.auth),
-        None,
-    )?;
-    let jwks = about["jwks_uri"].as_str().unwrap_or("");
-    if !jwks.starts_with(&format!("{}/", servers.auth)) {
-        return Err("ChatGPT's answer could not be verified (keys). Please try again.".into());
+
+    /// Turns the browser's answer into an account. `person` is who signed in
+    /// before.
+    fn finish(&self, back: &[(String, String)], person: Option<&str>) -> Result<Account, Failed> {
+        let field = |k: &str| back.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        match field("error") {
+            Some("access_denied") => {
+                return Err(
+                    "You didn't allow AutoMend to use ChatGPT. Nothing was connected.".into(),
+                )
+            }
+            Some(e) => {
+                let e = if known_shape(e) { e } else { "no reason given" };
+                return Err(format!(
+                    "ChatGPT could not finish the sign-in ({e}). Please try again."
+                )
+                .into());
+            }
+            None => {}
+        }
+        let code = field("code").ok_or("ChatGPT sent no answer. Please try again.")?;
+        let client = field("client_id")
+            .or(self.client)
+            .ok_or("ChatGPT sent no answer. Please try again.")?;
+        if self.client.is_some_and(|c| c != client) {
+            return Err("ChatGPT's answer could not be verified (app). Please try again.".into());
+        }
+
+        let auth = &self.servers.auth;
+        let (status, t) = post_form(
+            &format!("{auth}/api/accounts/oauth/token"),
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", client),
+                ("code", code),
+                ("code_verifier", &self.verifier),
+                ("redirect_uri", self.redirect),
+                ("resource", API),
+            ],
+        )?;
+        if status != 200 {
+            return Err(match error_name(&t) {
+                "invalid_grant" => Failed::Refused(client.into()),
+                e => format!(
+                    "ChatGPT did not accept the sign-in (error {status}, {e}). Please try again."
+                )
+                .into(),
+            });
+        }
+        let about = get(&format!("{auth}/.well-known/openid-configuration"), None)?;
+        let jwks = about["jwks_uri"].as_str().unwrap_or("");
+        if !jwks.starts_with(&format!("{auth}/")) {
+            return Err("ChatGPT's answer could not be verified (keys). Please try again.".into());
+        }
+        let claims = check_id(
+            t["id_token"].as_str().unwrap_or(""),
+            &get(jwks, None)?,
+            auth,
+            client,
+            &self.nonce,
+        )?;
+        if person.is_some_and(|sub| claims["sub"] != sub) {
+            return Err(
+                "That is a different ChatGPT account. Choose \"Use another account\" to switch."
+                    .into(),
+            );
+        }
+        let granted = t["scope"].as_str().unwrap_or("");
+        if !granted.split(' ').any(|s| s == "chatgpt.tokens.use.direct") {
+            return Err("You signed in, but AutoMend may not use your plan. Please sign in again and allow \"Use your ChatGPT plan\". It needs a Go, Plus, Pro or Business plan.".into());
+        }
+        let mut a = Account {
+            client_id: client.into(),
+            sub: claims["sub"].as_str().unwrap_or("").into(),
+            email: claims["email"].as_str().unwrap_or("").into(),
+            access: String::new(),
+            refresh: String::new(),
+            expires: 0,
+            not_before: 0,
+        };
+        a.take(&t)?;
+        Ok(a)
     }
-    let claims = check_id(
-        t["id_token"].as_str().unwrap_or(""),
-        &get(jwks, None)?,
-        &servers.auth,
-        client,
-        &nonce,
-    )?;
-    if known.is_some_and(|(_, sub)| claims["sub"] != sub) {
-        return Err(
-            "That is a different ChatGPT account. Choose \"Use another account\" to switch.".into(),
-        );
-    }
-    let granted = t["scope"].as_str().unwrap_or("");
-    if !granted.split(' ').any(|s| s == "chatgpt.tokens.use.direct") {
-        return Err("You signed in, but AutoMend may not use your plan. Please sign in again and allow \"Use your ChatGPT plan\". It needs a Go, Plus, Pro or Business plan.".into());
-    }
-    let mut a = Account {
-        client_id: client.into(),
-        sub: claims["sub"].as_str().unwrap_or("").into(),
-        email: claims["email"].as_str().unwrap_or("").into(),
-        access: String::new(),
-        refresh: String::new(),
-        expires: 0,
-        not_before: 0,
-    };
-    a.take(&t)?;
-    Ok(a)
 }
 
 impl Account {
@@ -606,7 +717,8 @@ mod tests {
     }
 
     /// A stand-in for OpenAI's servers. Records what it was sent.
-    fn server(nonce: Arc<Mutex<String>>) -> (String, Arc<Mutex<Vec<String>>>) {
+    /// Refuses the first `refuse` codes.
+    fn server(nonce: Arc<Mutex<String>>, mut refuse: usize) -> (String, Arc<Mutex<Vec<String>>>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(vec![]));
@@ -637,6 +749,12 @@ mod tests {
                 log.lock()
                     .unwrap()
                     .push(format!("{} {auth} {body}", first.trim()));
+                if refuse > 0 && first.contains("/oauth/token") {
+                    refuse -= 1;
+                    let out = r#"{"error":"invalid_grant"}"#;
+                    write!(c, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).unwrap();
+                    continue;
+                }
                 let out = if first.contains("openid-configuration") {
                     json!({"jwks_uri": format!("{b}/jwks"), "revocation_endpoint": format!("{b}/revoke")}).to_string()
                 } else if first.contains("/jwks") {
@@ -703,7 +821,7 @@ mod tests {
     #[test]
     fn sign_in_use_renew_and_sign_out() {
         let nonce = Arc::new(Mutex::new(String::new()));
-        let (base, seen) = server(nonce.clone());
+        let (base, seen) = server(nonce.clone(), 0);
         let servers = Servers {
             auth: base.clone(),
             api: base,
@@ -754,7 +872,7 @@ mod tests {
     #[test]
     fn a_refused_or_forged_sign_in_connects_nothing() {
         let nonce = Arc::new(Mutex::new(String::new()));
-        let (base, _) = server(nonce.clone());
+        let (base, _) = server(nonce.clone(), 0);
         let servers = Servers {
             auth: base.clone(),
             api: base.clone(),
@@ -787,6 +905,83 @@ mod tests {
         let mut old = good;
         old["exp"] = json!(now() - 3600);
         assert!(!check(&id_token(old), "c", "n"));
+    }
+
+    fn ask(c: &str, path: &str) -> String {
+        let mut c = TcpStream::connect(c).unwrap();
+        write!(c, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let mut t = String::new();
+        let _ = c.read_to_string(&mut t);
+        t
+    }
+
+    /// Signs in with a browser that follows redirects. Returns the last page
+    /// and every address the browser was sent to.
+    fn refused(times: usize) -> (Result<Account, String>, String, Vec<String>) {
+        let nonce = Arc::new(Mutex::new(String::new()));
+        let (base, _) = server(nonce.clone(), times);
+        let servers = Servers {
+            auth: base.clone(),
+            api: base,
+        };
+        let mut seen = None;
+        let r = sign_in(
+            &servers,
+            "h",
+            None,
+            |u| {
+                let mut url = u.to_string();
+                seen = Some(std::thread::spawn(move || {
+                    let mut urls = vec![];
+                    loop {
+                        let f = |k: &str| {
+                            let q = url.split_once('?').unwrap().1;
+                            q.split('&')
+                                .find_map(|p| p.strip_prefix(&format!("{k}=")).map(decode))
+                        };
+                        *nonce.lock().unwrap() = f("nonce").unwrap();
+                        let to = f("redirect_uri").unwrap();
+                        let host = to.strip_prefix("http://").unwrap().split('/').next();
+                        let page = ask(
+                            host.unwrap(),
+                            &format!(
+                                "{PATH}?code=abc&client_id=oaiapp_1&state={}",
+                                f("state").unwrap()
+                            ),
+                        );
+                        urls.push(url.clone());
+                        match page.lines().find_map(|l| l.strip_prefix("Location: ")) {
+                            Some(l) => url = l.into(),
+                            None => return (page, urls),
+                        }
+                    }
+                }));
+                Ok(())
+            },
+            &Stop::default(),
+        );
+        let (page, urls) = seen.unwrap().join().unwrap();
+        (r, page, urls)
+    }
+
+    #[test]
+    fn a_refused_code_is_tried_once_more_with_the_issued_id() {
+        let (r, page, urls) = refused(1);
+        assert_eq!(r.unwrap().client_id, "oaiapp_1");
+        assert!(page.contains("<h1>Signed in"));
+        assert_eq!(urls.len(), 2);
+        assert!(urls[1].contains("client_id=oaiapp_1&"));
+        assert!(!urls[1].contains("agent_name_hint"));
+        let state = |u: &str| u.split("state=").nth(1).unwrap()[..20].to_string();
+        assert_ne!(state(&urls[0]), state(&urls[1]));
+
+        // The browser and the app both tell the real reason, and it ends there.
+        let (r, page, urls) = refused(5);
+        let e = r.err().unwrap();
+        assert!(e.contains("invalid_grant") && e.contains("Free account"));
+        assert!(page.contains("<h1>Not signed in") && page.contains("invalid_grant"));
+        assert_eq!(urls.len(), 2);
+        assert!(!page.contains("abc"));
     }
 
     #[test]

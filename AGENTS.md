@@ -81,14 +81,27 @@ To see the app work without touching the computer, tick "Use a practice PC" on t
 | `crates/core/src/parts.rs` | The parts check and its locked file |
 | `crates/core/src/upgrade.rs` | The upgrade checker's rules and dated part prices |
 | `crates/core/src/platform/` | Real checks and changes: `windows.rs`, and `unix.rs` with `macos.rs` and `linux.rs` |
+| `crates/core/src/checkup.rs` | Read-only PC health check-up, "What changed?" timeline, and redacted summaries |
 | `crates/core/src/sim.rs` | The simulated PC, for tests and practice mode |
 | `crates/core/tests/acceptance.rs` | The safety rules as tests |
 | `src-tauri/src/app.rs` | Commands that the window can call |
 | `ui/` | The window, in React. `api.ts` mirrors the Rust types by hand, so change both together |
+| `docs/CODEBASE_MAP.md` | Quick map of modules, IPC commands, and cross-layer invariants |
 
 ## Skills
 
-`find-skills` (from [vercel-labs/skills](https://github.com/vercel-labs/skills), MIT) is in `.agents/skills` for Antigravity and `.claude/skills` for Claude Code. Keep both copies the same. Anyone can publish a skill, so read a skill's files first, then ask the owner before you install it.
+Project skills live in `.agents/skills` for Antigravity and `.claude/skills` for Claude Code. Keep both copies identical. Installed audited skills:
+
+- `find-skills` (`vercel-labs/skills`, MIT)
+- `build-graph`, `explore-codebase` (`tirth8205/code-review-graph`, MIT)
+- `context-engineering`, `test-driven-development` (`addyosmani/agent-skills`, MIT)
+- `rust-best-practices` (`apollographql/skills`, MIT)
+- `frontend-design` (`anthropics/skills`)
+- `make-interfaces-feel-better` (`jakubkrehel/make-interfaces-feel-better`, MIT)
+- `accessibility` (`addyosmani/web-quality-skills`, MIT)
+- `vercel-react-best-practices` (`vercel-labs/agent-skills`, MIT)
+
+Anyone can publish a skill, so read a skill's files first, then ask the owner before you install a new one.
 
 ## Style
 

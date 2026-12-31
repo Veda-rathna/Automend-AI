@@ -114,14 +114,98 @@ export interface Connection {
   model: string;
   url: string;
 }
-export interface Info {
-  settings: { connection: Connection | null };
+export interface SavedConnection extends Connection {
+  id: string;
   has_key: boolean;
+}
+export interface Info {
+  connections: SavedConnection[];
+  active: string | null;
   data_folder: string;
 }
+export interface SaveResult {
+  id: string;
+  kept: boolean;
+}
+export interface RemoveResult {
+  was_active: boolean;
+  told_openai: boolean;
+}
+export type HealthStatus = "good" | "watch" | "attention" | "unknown";
+export interface HealthItem {
+  id: string;
+  title: string;
+  status: HealthStatus;
+  summary: string;
+  detail: string;
+  fix_prompt: string | null;
+}
+export interface CheckupProgress {
+  index: number;
+  total: number;
+  label: string;
+  ok: boolean;
+  done: boolean;
+}
+export interface CheckupReport {
+  checked_at: number;
+  pc_name: string;
+  os: string;
+  memory_gb: number | null;
+  items: HealthItem[];
+  stopped: boolean;
+}
+export interface RecentUpdate {
+  date: string;
+  text: string;
+}
+export interface RecentError {
+  date: string;
+  source: string;
+  text: string;
+}
+export interface DeviceIssue {
+  name: string;
+  kind: string;
+  code: number;
+}
+export interface RecentChange {
+  id: string;
+  case_id: string;
+  time: number;
+  title: string;
+  before: string;
+  after: string;
+  state: "started" | "applied" | "failed" | "undone";
+}
+export interface ActivityReport {
+  checked_at: number;
+  pc_name: string;
+  os: string;
+  updates: RecentUpdate[];
+  errors: RecentError[];
+  problem_devices: DeviceIssue[];
+  crashes_30d: number;
+  hardware_faults_30d: number;
+  power_losses_30d: number;
+  automend_changes: RecentChange[];
+  notes: string[];
+}
+export type PracticeScenario =
+  | "auto"
+  | "internet"
+  | "sound"
+  | "failing_drive"
+  | "worn_battery"
+  | "low_disk"
+  | "printer"
+  | "camera"
+  | "crashes"
+  | "healthy";
 
 export const api = {
-  startCase: (text: string, practice: boolean) => invoke<Case>("start_case", { text, practice }),
+  startCase: (text: string, practice: boolean, scenario?: PracticeScenario) =>
+    invoke<Case>("start_case", { text, practice, scenario: scenario ?? null }),
   send: (id: string, text: string) => invoke<void>("send_message", { id, text }),
   approve: (id: string, fingerprint: string) => invoke<void>("approve", { id, fingerprint }),
   decline: (id: string) => invoke<void>("decline", { id }),
@@ -134,8 +218,10 @@ export const api = {
   changes: () => invoke<Change[]>("changes"),
   info: () => invoke<Info>("info"),
   listModels: (connection: Connection, key: string) => invoke<string[]>("list_models", { connection, key }),
-  saveSettings: (connection: Connection | null, key: string) => invoke<boolean>("save_settings", { connection, key }),
-  forgetKey: (connection: Connection) => invoke<void>("forget_key", { connection }),
+  saveConnection: (connection: Connection, key: string, activate: boolean) =>
+    invoke<SaveResult>("save_connection", { connection, key, activate }),
+  selectConnection: (id: string | null) => invoke<void>("select_connection", { id }),
+  removeConnection: (id: string) => invoke<RemoveResult>("remove_connection", { id }),
   chatgptStatus: () => invoke<{ email: string | null; earlier: string | null }>("chatgpt_status"),
   chatgptSignIn: (other: boolean) => invoke<boolean>("chatgpt_sign_in", { other }),
   chatgptCancel: () => invoke<void>("chatgpt_cancel"),
@@ -143,6 +229,11 @@ export const api = {
   openPlace: (place: string) => invoke<void>("open_place", { place }),
   openPage: (url: string) => invoke<void>("open_page", { url }),
   openMap: (words: string, city: string) => invoke<void>("open_map", { words, city }),
+  runCheckup: (practice: boolean, scenario?: PracticeScenario) =>
+    invoke<CheckupReport>("run_checkup", { practice, scenario: scenario ?? null }),
+  stopCheckup: () => invoke<void>("stop_checkup"),
+  recentActivity: (practice: boolean) => invoke<ActivityReport>("recent_activity", { practice }),
+  caseSummary: (id: string) => invoke<string>("case_summary", { id }),
   partsStatus: () => invoke<{ pending: boolean | null; saved: number | null }>("parts_status"),
   partsStart: () => invoke<void>("parts_start"),
   partsCancel: () => invoke<void>("parts_cancel"),
@@ -156,4 +247,6 @@ export const api = {
   openSpecsSearch: (model: string) => invoke<void>("open_specs_search", { model }),
   saveMakerPage: (text: string, model: string) => invoke<MakerFacts>("save_maker_page", { text, model }),
   onCase: (f: (c: Case) => void) => listen<Case>("case", (e) => f(e.payload)),
+  onCheckupProgress: (f: (p: CheckupProgress) => void) =>
+    listen<CheckupProgress>("checkup-progress", (e) => f(e.payload)),
 };

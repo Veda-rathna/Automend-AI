@@ -5,6 +5,6 @@ export default defineConfig({
   root: "ui",
   plugins: [react()],
   clearScreen: false,
-  server: { port: 5173, strictPort: true },
+  server: { port: 5173, strictPort: true, fs: { allow: [".."] } },
   build: { outDir: "../dist", emptyOutDir: true },
 });
