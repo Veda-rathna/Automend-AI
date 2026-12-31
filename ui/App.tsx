@@ -1,13 +1,31 @@
-import { ArrowLeftRight, CircleArrowUp, Cpu, PanelLeft, Plus, ScanSearch, Search, Settings as Gear, Trash2, X } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Check,
+  CircleArrowUp,
+  ClipboardCheck,
+  Cpu,
+  HelpCircle,
+  PanelLeft,
+  Plus,
+  ScanSearch,
+  Search,
+  Settings as Gear,
+  Stethoscope,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type Case, type Info } from "./api";
+import { api, type Case, type Info, type PracticeScenario } from "./api";
 import { Changes } from "./Changes";
 import { Chat } from "./Chat";
+import { Checkup } from "./Checkup";
+import { HelpModal } from "./HelpModal";
 import { Parts } from "./Parts";
-import { Upgrades } from "./Upgrades";
+import { ServicePrep } from "./ServicePrep";
 import { connectionName, Settings } from "./Settings";
+import { Upgrades } from "./Upgrades";
 
-type View = "chat" | "parts" | "upgrades" | "changes" | "settings";
+type View = "chat" | "checkup" | "prep" | "parts" | "upgrades" | "changes" | "settings";
 
 const yourTurn = (c: Case) => ["approval", "sound_test", "confirmation"].includes(c.waiting);
 
@@ -23,6 +41,12 @@ function isNarrowScreen(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(max-width: 760px)").matches;
 }
 
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
+
 export function App() {
   const [view, setView] = useState<View>("chat");
   const [cases, setCases] = useState<Case[]>([]);
@@ -35,6 +59,7 @@ export function App() {
   const [side, setSide] = useState(() => !isNarrowScreen());
   const [find, setFind] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
 
   const upsert = useCallback((c: Case) => {
@@ -104,6 +129,11 @@ export function App() {
 
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
+      if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey && !isTypingTarget(e.target)) {
+        e.preventDefault();
+        setHelpOpen((o) => !o);
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey)) return;
       const f = {
         n: () => go("chat"),
@@ -122,10 +152,10 @@ export function App() {
     return () => window.removeEventListener("keydown", keys);
   }, [go]);
 
-  async function start(text: string, isPractice: boolean): Promise<boolean> {
+  async function start(text: string, isPractice: boolean, scenario?: PracticeScenario): Promise<boolean> {
     setError("");
     try {
-      const c = await api.startCase(text, isPractice);
+      const c = await api.startCase(text, isPractice, scenario);
       if (isPractice) setPractice((p) => new Set(p).add(c.id));
       // Updates may have arrived before this answer.
       setCases((all) => (all.some((x) => x.id === c.id) ? all : [c, ...all]));
@@ -135,6 +165,13 @@ export function App() {
       setError(`Could not start: ${String(e)}`);
       return false;
     }
+  }
+
+  async function startFromTool(text: string, isPractice: boolean, scenario?: PracticeScenario) {
+    setView("chat");
+    setChatKey((k) => k + 1);
+    if (narrow) setSide(false);
+    await start(text, isPractice, scenario);
   }
 
   async function remove(id: string) {
@@ -170,6 +207,8 @@ export function App() {
       </div>
       <button className="row" title="Ctrl+N" onClick={() => go("chat")}><Plus />New problem</button>
       <button className="row" title="Ctrl+K" onClick={() => setFind(find === null ? "" : null)}><Search />Search</button>
+      <button className="row" aria-current={view === "checkup"} onClick={() => go("checkup")}><Stethoscope />PC Check-up</button>
+      <button className="row" aria-current={view === "prep"} onClick={() => go("prep")}><ClipboardCheck />Service prep</button>
       <button className="row" aria-current={view === "parts"} onClick={() => go("parts")}><ScanSearch />Parts check</button>
       <button className="row" aria-current={view === "upgrades"} onClick={() => go("upgrades")}><CircleArrowUp />Upgrades</button>
       <button className="row" aria-current={view === "changes"} onClick={() => go("changes")}><ArrowLeftRight />Changes and undo</button>
@@ -192,6 +231,7 @@ export function App() {
                 ) : (
                   <>
                     <button className="name" onClick={() => go("chat", c.id)}>{c.title}</button>
+                    {c.outcome === "solved" && <Check className="solved-dot" aria-label="Solved" />}
                     {yourTurn(c) && <span className="dot" title="Waiting for you" />}
                     <button className="icon del" aria-label={`Delete ${c.title}`} onClick={() => setRemoving(c.id)}><Trash2 /></button>
                   </>
@@ -205,10 +245,20 @@ export function App() {
         )}
         {find && shown.length === 0 && <p className="none">Nothing found for &ldquo;{find}&rdquo;</p>}
       </div>
-      <button className="row foot" aria-current={view === "settings"} onClick={() => go("settings")}>
-        <Gear />Settings
-        <small>{aiLabel}</small>
-      </button>
+      <div className="side-foot">
+        <button className="row foot" aria-current={view === "settings"} onClick={() => go("settings")}>
+          <Gear />Settings
+          <small>{aiLabel}</small>
+        </button>
+        <button
+          className="icon"
+          aria-label="Help and shortcuts"
+          title="How AutoMend works (?)"
+          onClick={() => setHelpOpen(true)}
+        >
+          <HelpCircle />
+        </button>
+      </div>
     </nav>
   );
 
@@ -231,6 +281,8 @@ export function App() {
         <div className="rail">
           <button ref={menuBtnRef} className="icon" aria-label="Show sidebar" title="Show sidebar (Ctrl+B)" onClick={() => setSide(true)}><PanelLeft /></button>
           <button className="icon" aria-label="New problem" title="New problem (Ctrl+N)" onClick={() => go("chat")}><Plus /></button>
+          <button className="icon" aria-label="PC Check-up" title="PC Check-up" onClick={() => go("checkup")}><Stethoscope /></button>
+          <button className="icon" aria-label="Help and shortcuts" title="How AutoMend works (?)" onClick={() => setHelpOpen(true)}><HelpCircle /></button>
         </div>
       )}
       <main>
@@ -255,8 +307,11 @@ export function App() {
             start={start}
             guard={guard}
             settings={() => go("settings")}
+            openCheckup={() => go("checkup")}
           />
         )}
+        {view === "checkup" && <Checkup guard={guard} onFix={startFromTool} />}
+        {view === "prep" && <ServicePrep cases={cases} guard={guard} onOpenParts={() => go("parts")} />}
         {view === "parts" && <Parts guard={guard} />}
         {view === "upgrades" && <Upgrades guard={guard} />}
         {view === "changes" && <Changes guard={guard} goChat={() => go("chat")} />}
@@ -268,6 +323,7 @@ export function App() {
           </div>
         )}
       </main>
+      <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }

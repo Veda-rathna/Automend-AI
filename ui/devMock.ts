@@ -1,7 +1,17 @@
 // Dev-only browser stand-in for Tauri IPC. Never loaded in production builds.
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { Case, CaseEvent, Change, Connection, Specs } from "./api";
+import type {
+  ActivityReport,
+  Case,
+  CaseEvent,
+  Change,
+  CheckupReport,
+  Connection,
+  HealthItem,
+  PracticeScenario,
+  Specs,
+} from "./api";
 
 const DEMO_SPECS: Specs = {
   laptop: true,
@@ -27,9 +37,88 @@ interface Scenario {
   };
 }
 
-function scenarioFor(text: string): Scenario {
+function scenarioFor(text: string, scenario?: PracticeScenario | null): Scenario {
   const lower = text.toLowerCase();
-  if (lower.includes("sound") || lower.includes("audio")) {
+  const key = scenario && scenario !== "auto" ? scenario : null;
+
+  if (key === "camera" || (!key && (lower.includes("camera") || lower.includes("webcam")))) {
+    return {
+      checks: [
+        { label: "Looking for parts reporting an error", ok: true },
+        { label: "Reading recent system errors", ok: true },
+      ],
+      end: () => ({
+        stage: "verify",
+        waiting: "confirmation",
+        theories: [
+          {
+            id: "camera-device",
+            text: "Your Integrated Webcam is reporting an error (code 43).",
+            evidence_for: [
+              "Device reported an error: Integrated Webcam (Camera, code 43)",
+              "A restart or camera privacy check often clears temporary camera locks",
+            ],
+            evidence_against: [],
+            state: "likely",
+          },
+        ],
+        events: [
+          { kind: "theory", theory: "camera-device" },
+          {
+            kind: "guide",
+            text: "Check the camera privacy switch and camera permissions first.",
+            steps: [
+              "Check if your laptop has a tiny sliding cover or keyboard camera key.",
+              "Open Camera settings below and make sure Camera access is turned on.",
+              "Restart the computer once if another app (like Zoom or Teams) still holds the camera.",
+            ],
+            open: "camera",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (key === "low_disk" || (!key && (lower.includes("update") || lower.includes("disk") || lower.includes("space")))) {
+    return {
+      checks: [
+        { label: "Measuring processor, memory and storage use", ok: true },
+        { label: "Reading recent updates", ok: true },
+        { label: "Reading recent system errors", ok: true },
+      ],
+      end: () => ({
+        stage: "verify",
+        waiting: "confirmation",
+        theories: [
+          {
+            id: "updates-low-space",
+            text: "Your main drive only has 6% free space left, so system updates cannot unpack.",
+            evidence_for: [
+              "Main drive has 6% free space (updates usually need at least 15%)",
+              "Recent update install failed after running low on disk space",
+            ],
+            evidence_against: [],
+            state: "likely",
+          },
+        ],
+        events: [
+          { kind: "theory", theory: "updates-low-space" },
+          {
+            kind: "guide",
+            text: "Free up space on your main drive, then try the update again.",
+            steps: [
+              "Open Storage settings below and empty Temporary files and the Recycle Bin.",
+              "Move large videos or downloads you want to keep onto an external drive.",
+              "Try running the system update again once at least 15% of the drive is free.",
+            ],
+            open: "storage",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (key === "sound" || (!key && (lower.includes("sound") || lower.includes("audio")))) {
     return {
       checks: [
         { label: "Checking the sound output", ok: true },
@@ -80,7 +169,7 @@ function scenarioFor(text: string): Scenario {
     };
   }
 
-  if (lower.includes("slow") || lower.includes("storage")) {
+  if (key === "failing_drive" || (!key && (lower.includes("slow") || lower.includes("storage")))) {
     return {
       checks: [
         { label: "Measuring processor, memory and storage use", ok: true },
@@ -136,7 +225,7 @@ function scenarioFor(text: string): Scenario {
     };
   }
 
-  if (lower.includes("battery") || lower.includes("drain")) {
+  if (key === "worn_battery" || (!key && (lower.includes("battery") || lower.includes("drain")))) {
     return {
       checks: [
         { label: "Measuring how worn the battery is", ok: true },
@@ -191,7 +280,7 @@ function scenarioFor(text: string): Scenario {
     };
   }
 
-  if (lower.includes("printer") || lower.includes("print")) {
+  if (key === "printer" || (!key && (lower.includes("printer") || lower.includes("print")))) {
     return {
       checks: [
         { label: "Checking your printers", ok: true },
@@ -298,6 +387,95 @@ function scenarioFor(text: string): Scenario {
   };
 }
 
+function buildMockCheckup(scenario?: PracticeScenario | null): CheckupReport {
+  const sc = scenario && scenario !== "auto" ? scenario : "worn_battery";
+  const items: HealthItem[] = [
+    {
+      id: "drive",
+      title: "Storage drive health",
+      status: sc === "failing_drive" ? "attention" : "good",
+      summary: sc === "failing_drive" ? "Drive is reporting a health warning" : "All drives report Healthy",
+      detail: sc === "failing_drive"
+        ? "Back up important files soon and check the drive before it fails completely."
+        : "No failing drive signs were reported.",
+      fix_prompt: sc === "failing_drive" ? "My PC is very slow and the drive may be failing" : null,
+    },
+    {
+      id: "battery",
+      title: "Battery health",
+      status: sc === "worn_battery" ? "attention" : "good",
+      summary: sc === "worn_battery" ? "Holds 43% of its original charge" : "Holds 91% of its original charge",
+      detail: sc === "worn_battery"
+        ? "A battery below 50% capacity drains quickly and usually needs replacement."
+        : "Battery capacity looks healthy for everyday use.",
+      fix_prompt: sc === "worn_battery" ? "My battery drains very fast" : null,
+    },
+    {
+      id: "storage",
+      title: "Free storage space",
+      status: sc === "low_disk" ? "attention" : "good",
+      summary: sc === "low_disk" ? "Only 6% free space left" : "42% free space available",
+      detail: sc === "low_disk"
+        ? "Very low space can slow down the computer and block system updates."
+        : "Plenty of room for everyday files and system updates.",
+      fix_prompt: sc === "low_disk" ? "My main drive is almost full and updates fail" : null,
+    },
+    {
+      id: "memory",
+      title: "Memory and speed",
+      status: "good",
+      summary: "Memory use is 48%, processor use is 14%",
+      detail: "Memory and processor have comfortable headroom.",
+      fix_prompt: null,
+    },
+    {
+      id: "startup",
+      title: "Startup apps",
+      status: "good",
+      summary: "4 apps start when you turn on the PC",
+      detail: "A small list of startup apps keeps boot time quick.",
+      fix_prompt: null,
+    },
+    {
+      id: "stability",
+      title: "Recent stability (30 days)",
+      status: "good",
+      summary: "No unexpected crashes or hardware errors",
+      detail: "No blue screens or hardware fault records in the last 30 days.",
+      fix_prompt: null,
+    },
+    {
+      id: "devices",
+      title: "Hardware devices",
+      status: sc === "camera" ? "attention" : "good",
+      summary: sc === "camera" ? "Integrated Webcam reports error code 43" : "No hardware parts reporting an error",
+      detail: sc === "camera"
+        ? "Camera privacy settings or a restart often resolves this."
+        : "All checked devices are working normally.",
+      fix_prompt: sc === "camera" ? "My camera is not working" : null,
+    },
+    {
+      id: "internet",
+      title: "Internet connection",
+      status: sc === "internet" ? "attention" : "good",
+      summary: sc === "internet" ? "Websites do not open (proxy may be blocking them)" : "Connected and websites open normally",
+      detail: sc === "internet"
+        ? "The network itself is reachable, which points to a proxy or DNS setting."
+        : "Network, DNS lookup, and web access all answered.",
+      fix_prompt: sc === "internet" ? "My internet is not working" : null,
+    },
+  ];
+
+  return {
+    checked_at: Date.now(),
+    pc_name: "HP Practice 15-ab100",
+    os: "Practice PC",
+    memory_gb: 8,
+    items,
+    stopped: false,
+  };
+}
+
 export function setupDevMock() {
   mockWindows("main");
 
@@ -321,6 +499,7 @@ export function setupDevMock() {
   const changes: Change[] = [];
   const measuredMap = new Map<string, { label: string; before: string[]; after: string[] }>();
   const timers = new Map<string, number[]>();
+  let checkupStopped = false;
 
   const clearTimers = (id: string) => {
     const list = timers.get(id) ?? [];
@@ -335,15 +514,15 @@ export function setupDevMock() {
     void emit("case", structuredClone(c));
   };
 
-  const scheduleScenario = (c: Case, text: string) => {
+  const scheduleScenario = (c: Case, text: string, scenario?: PracticeScenario | null) => {
     clearTimers(c.id);
-    const sc = scenarioFor(text);
+    const sc = scenarioFor(text, scenario);
     const list: number[] = [];
     sc.checks.forEach((chk, i) => {
       const t = window.setTimeout(() => {
         c.events.push({ kind: "checked", label: chk.label, ok: chk.ok });
         pushCase(c);
-      }, 280 * (i + 1));
+      }, 240 * (i + 1));
       list.push(t);
     });
     const endTimer = window.setTimeout(() => {
@@ -355,7 +534,7 @@ export function setupDevMock() {
       c.events.push(...done.events);
       if (done.measured) measuredMap.set(c.id, done.measured);
       pushCase(c);
-    }, 280 * (sc.checks.length + 1) + 180);
+    }, 240 * (sc.checks.length + 1) + 160);
     list.push(endTimer);
     timers.set(c.id, list);
   };
@@ -394,8 +573,123 @@ export function setupDevMock() {
           return true;
         case "parts_status":
           return { pending: null, saved: null };
+        case "print_page":
+          return null;
         case "my_pc":
           return { specs: DEMO_SPECS, page: null };
+        case "run_checkup": {
+          checkupStopped = false;
+          const sc = (args.scenario as PracticeScenario | null) ?? null;
+          const labels = [
+            "Looking at your PC model and system",
+            "Checking the health of your drives",
+            "Measuring how worn the battery is",
+            "Measuring processor, memory and storage use",
+            "Listing apps that start with the PC",
+            "Checking for crashes and hardware errors",
+            "Looking for parts reporting an error",
+            "Testing the internet connection",
+          ];
+          return new Promise<CheckupReport>((resolve) => {
+            let idx = 0;
+            const step = () => {
+              if (checkupStopped) {
+                const partial = buildMockCheckup(sc);
+                partial.stopped = true;
+                partial.items = partial.items.slice(0, Math.max(1, idx));
+                resolve(partial);
+                return;
+              }
+              if (idx >= labels.length) {
+                resolve(buildMockCheckup(sc));
+                return;
+              }
+              const current = idx;
+              void emit("checkup-progress", {
+                index: current,
+                total: labels.length,
+                label: labels[current],
+                ok: true,
+                done: false,
+              });
+              window.setTimeout(() => {
+                void emit("checkup-progress", {
+                  index: current,
+                  total: labels.length,
+                  label: labels[current],
+                  ok: true,
+                  done: true,
+                });
+                idx += 1;
+                step();
+              }, 110);
+            };
+            step();
+          });
+        }
+        case "stop_checkup":
+          checkupStopped = true;
+          return null;
+        case "recent_activity": {
+          const isPractice = Boolean(args.practice);
+          const report: ActivityReport = {
+            checked_at: Date.now(),
+            pc_name: isPractice ? "HP Practice 15-ab100" : "This computer",
+            os: isPractice ? "Practice PC" : "Linux",
+            updates: [
+              { date: "2026-12-27", text: "Security update for system components (KB5049981)" },
+              { date: "2026-12-19", text: "Display driver update 31.0.101" },
+            ],
+            errors: [
+              {
+                date: "2026-12-28 09:14",
+                source: "DisplayDriver",
+                text: "Graphics driver stopped responding and recovered cleanly.",
+              },
+            ],
+            problem_devices: isPractice
+              ? [{ name: "Integrated Webcam", kind: "Camera", code: 43 }]
+              : [],
+            crashes_30d: isPractice ? 2 : 0,
+            hardware_faults_30d: 0,
+            power_losses_30d: isPractice ? 1 : 0,
+            automend_changes: changes.map((ch) => ({
+              id: ch.id,
+              case_id: ch.case_id,
+              time: ch.time,
+              title: ch.card.title,
+              before: ch.card.before,
+              after: ch.card.after,
+              state: ch.state,
+            })),
+            notes: isPractice
+              ? []
+              : ["Update and system error logs are read in full on Windows. On Linux and macOS, only available local signals are shown."],
+          };
+          return report;
+        }
+        case "case_summary": {
+          const c = cases.find((x) => x.id === String(args.id ?? ""));
+          if (!c) throw "This conversation could not be found.";
+          const redact = (s: string) => s.replace(/\S+@\S+\.\S+/g, "[email]");
+          const lines = [
+            `AutoMend case summary: ${redact(c.title)}`,
+            `Status: ${c.outcome === "solved" ? "Solved" : c.outcome === "not_solved" ? "Not solved yet" : "In progress"}`,
+            "",
+            "What was found:",
+            ...(c.theories.length
+              ? c.theories.map((t) => `- ${redact(t.text)}`)
+              : ["- Checks are still in progress."]),
+          ];
+          const caseChanges = changes.filter((x) => x.case_id === c.id);
+          if (caseChanges.length) {
+            lines.push("", "Changes made:");
+            for (const ch of caseChanges) {
+              lines.push(`- ${ch.card.title}: ${ch.card.before} -> ${ch.card.after} (${ch.state})`);
+            }
+          }
+          return lines.join("\n");
+        }
         case "list_models": {
           const conn = args.connection as Connection;
           if (conn.provider === "ollama") return ["llama3.2", "qwen2.5:7b", "mistral"];
@@ -457,6 +751,7 @@ export function setupDevMock() {
         case "start_case": {
           const id = `demo-${nextId++}`;
           const text = String(args.text ?? "").trim();
+          const scenario = (args.scenario as PracticeScenario | null) ?? null;
           if (!text) throw "Please describe the problem.";
           const started: Case = {
             id,
@@ -470,7 +765,7 @@ export function setupDevMock() {
             sent: [],
           };
           cases.unshift(started);
-          scheduleScenario(started, text);
+          scheduleScenario(started, text, scenario);
           return structuredClone(started);
         }
         case "send_message": {

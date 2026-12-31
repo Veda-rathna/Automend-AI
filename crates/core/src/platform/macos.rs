@@ -490,6 +490,9 @@ pub fn settings_page(p: Place) -> (&'static str, &'static str) {
             Place::Bluetooth => "x-apple.systempreferences:com.apple.BluetoothSettings",
             Place::Printers => "x-apple.systempreferences:com.apple.Print-Scan-Settings.extension",
             Place::Battery => "x-apple.systempreferences:com.apple.Battery-Settings.extension",
+            Place::Camera => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"
+            }
         },
     )
 }

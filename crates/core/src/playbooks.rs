@@ -20,10 +20,13 @@ pub enum Area {
     Battery,
     Heat,
     Crash,
+    AppCrash,
     Screen,
     Storage,
     Printer,
     Bluetooth,
+    Camera,
+    Updates,
     Unknown,
 }
 
@@ -54,10 +57,38 @@ pub fn area(text: &str) -> Area {
     let has = |w: &[&str]| w.iter().any(|w| t.contains(w));
     if has(&["printer", "printing", "print "]) || t.ends_with("print") {
         Area::Printer
+    } else if has(&["camera", "webcam", "web cam", "video call"]) {
+        Area::Camera
+    } else if has(&[
+        "windows update",
+        "system update",
+        "software update",
+        "updates fail",
+        "update fail",
+        "update stuck",
+        "updates stuck",
+        "can't update",
+        "cannot update",
+        "won't update",
+        "update error",
+    ]) {
+        Area::Updates
     } else if t.contains("bluetooth") {
         Area::Bluetooth
     } else if has(&["battery", "charging", "charge", "charger", "drains"]) {
         Area::Battery
+    } else if has(&[
+        "app crash",
+        "app keeps crashing",
+        "apps keep crashing",
+        "program crash",
+        "keeps closing",
+        "app freeze",
+        "app freezes",
+        "stopped responding",
+        "not responding",
+    ]) {
+        Area::AppCrash
     } else if has(&[
         "blue screen",
         "bluescreen",
@@ -314,10 +345,29 @@ impl Brain for Playbook {
                 ],
                 crash,
             ),
+            Area::AppCrash => (
+                &[
+                    Check::DiskHealth,
+                    Check::Performance,
+                    Check::HardwareErrors,
+                    Check::SystemErrors,
+                ],
+                app_crash,
+            ),
             Area::Screen => (&[Check::ProblemDevices], screen),
             Area::Storage => (&[Check::DiskHealth, Check::Performance], storage),
             Area::Printer => (&[Check::Printers], printer),
             Area::Bluetooth => (&[Check::Bluetooth], bluetooth),
+            Area::Camera => (&[Check::ProblemDevices], camera),
+            Area::Updates => (
+                &[
+                    Check::Internet,
+                    Check::Performance,
+                    Check::RecentUpdates,
+                    Check::SystemErrors,
+                ],
+                updates,
+            ),
             Area::Unknown if case.reported.iter().any(|t| visible_damage(t).is_some()) => {
                 return Ok(Step::GiveUp {
                     text: "Only a person looking at the damage can say more. A service center can tell you if it is worth repairing.".into(),
@@ -335,7 +385,7 @@ impl Brain for Playbook {
             }
             Area::Unknown => {
                 return Ok(Step::Ask {
-                    question: "Without an AI connected, I know problems with internet, sound, speed, battery, heat, crashes, screen, storage, printers and Bluetooth. Which one is closest? For anything else, connect an AI under Settings. A free local one works too.".into(),
+                    question: "Without an AI connected, I know problems with internet, sound, speed, battery, heat, crashes, app crashes, screen, storage, printers, Bluetooth, camera and updates. Which one is closest? For anything else, connect an AI under Settings. A free local one works too.".into(),
                 })
             }
         };
@@ -366,10 +416,13 @@ impl Brain for Playbook {
                 Area::Sound => "I've ruled out the sound causes I can test. Try another speaker or headphone. If that is silent too, the sound hardware may be faulty and a service center should check it.",
                 Area::Battery => "I didn't find a battery fault that I can measure. If the battery still runs down fast or won't charge, ask a service center to test the charger and the charging port.",
                 Area::Heat | Area::Crash => "I've ruled out the causes I can test. A service center can test the cooling, memory and power supply. Tell them when it happens and what you were doing.",
+                Area::AppCrash => "I didn't find a computer-wide hardware fault behind this app crash. Updating or reinstalling that specific app usually solves it.",
                 Area::Screen => "I can't tell which part is at fault from here. A service center can test the screen, its cable and the graphics part.",
                 Area::Storage => "Your main drive has enough free space, and I found no fault on it.",
                 Area::Printer => "I've ruled out the printer causes I can test. Try printing from another PC or phone. If that fails too, the printer itself needs service.",
                 Area::Bluetooth => "I've ruled out the Bluetooth causes I can test. Try the device with a phone. If it fails there too, the device itself is faulty.",
+                Area::Camera => "I've ruled out the camera software checks I can run. If the camera still shows black after a restart, a small USB webcam is an easy, low-cost backup, or a service center can check the camera cable.",
+                Area::Updates => "I've checked internet and free space for updates. If updates still fail after a full restart, opening System Updates and retrying later usually clears temporary server errors.",
                 _ => "I've ruled out the causes I can test. If the PC is still slow after a restart, a service center can test the drive and memory.",
             }
             .into(),
@@ -1256,4 +1309,225 @@ fn bluetooth(case: &Case) -> Vec<Cause> {
         ),
     });
     out
+}
+
+fn camera(case: &Case) -> Vec<Cause> {
+    let mut out = vec![];
+    if let Some(d) = case
+        .reading(&Check::ProblemDevices)
+        .and_then(|d| d["devices"].as_array())
+        .and_then(|d| {
+            d.iter().find(|d| {
+                let s = format!(
+                    "{} {}",
+                    d["name"].as_str().unwrap_or(""),
+                    d["kind"].as_str().unwrap_or("")
+                )
+                .to_lowercase();
+                s.contains("camera") || s.contains("webcam") || s.contains("image")
+            })
+        })
+    {
+        out.push(device_problem(d));
+    }
+    out.push(Cause {
+        id: "camera-privacy-or-app",
+        text: "The camera may be blocked by a privacy cover, a key, or a permission setting.".into(),
+        evidence: vec![
+            "These are the most common reasons a camera shows black or says it cannot be found."
+                .into(),
+        ],
+        verdict: VerdictKind::Software,
+        fix: hands(
+            &[
+                "Look at the top of the screen for a small slider covering the lens, and check the top row of the keyboard for a camera key.",
+                "Close other video apps (Zoom, Teams, browser tabs) — only one app can use the camera at a time.",
+                "Open Camera privacy settings and make sure camera access is switched on for your apps.",
+                "Restart the PC if it still shows black.",
+            ],
+            Some(Place::Camera),
+        ),
+    });
+    out
+}
+
+fn updates(case: &Case) -> Vec<Cause> {
+    let mut out = vec![];
+    let net = case.reading(&Check::Internet);
+    if is(net, "reaches_internet", false) || is(net, "apps_can_browse", false) {
+        out.push(Cause {
+            id: "updates-no-internet",
+            text: "System updates cannot download without a working internet connection.".into(),
+            evidence: vec!["The connection check could not open websites right now.".into()],
+            verdict: VerdictKind::Software,
+            fix: hands(
+                &[
+                    "Start a new problem saying \"my internet is not working\" so AutoMend can fix your connection first.",
+                    "Once websites open normally, open System Updates and try again.",
+                ],
+                Some(Place::Network),
+            ),
+        });
+        return out;
+    }
+    let free = case
+        .reading(&Check::Performance)
+        .and_then(|p| p["system_drive_free_percent"].as_u64());
+    if let Some(f) = free.filter(|f| *f < 15) {
+        out.push(Cause {
+            id: "updates-low-space",
+            text: "Your main drive does not have enough free space to unpack system updates.".into(),
+            evidence: vec![format!("Only {f}% of the main drive is free.")],
+            verdict: VerdictKind::Software,
+            fix: hands(
+                &[
+                    "Open Storage settings and clear Temporary files (leave Downloads unticked unless you're sure).",
+                    "Aim for at least 15–20% free space on the main drive.",
+                    "Restart the PC, then check for updates again.",
+                ],
+                Some(Place::Storage),
+            ),
+        });
+    }
+    out.push(Cause {
+        id: "updates-restart-and-retry",
+        text: "A waiting restart or temporary download error can hold updates back.".into(),
+        evidence: vec!["Internet and basic drive checks look okay.".into()],
+        verdict: VerdictKind::Software,
+        fix: hands(
+            &[
+                "Save your work and choose Restart (not Shut down) so waiting updates can finish.",
+                "Plug in the charger so the update does not pause for low battery.",
+                "Open System Updates and press Check for updates or Retry.",
+            ],
+            Some(Place::Updates),
+        ),
+    });
+    out
+}
+
+fn app_crash(case: &Case) -> Vec<Cause> {
+    let mut out: Vec<_> = slow(case)
+        .into_iter()
+        .filter(|c| ["failing-drive", "disk-full", "memory-full"].contains(&c.id))
+        .collect();
+    let hw = case
+        .reading(&Check::HardwareErrors)
+        .and_then(|f| f["hardware_faults"].as_u64())
+        .unwrap_or(0);
+    if hw >= 2 {
+        out.push(Cause {
+            id: "app-crash-hardware",
+            text: "The PC itself has been recording hardware faults, which can make apps crash."
+                .into(),
+            evidence: vec![format!(
+                "The hardware reported {hw} serious faults in the last 30 days."
+            )],
+            verdict: VerdictKind::Workshop,
+            fix: hands(
+                &[
+                    "Copy your important files to another drive or cloud storage now.",
+                    "Ask a service center to check the drive and memory.",
+                ],
+                None,
+            ),
+        });
+    }
+    out.push(Cause {
+        id: "app-repair-steps",
+        text: "The problem looks limited to that app rather than the whole PC.".into(),
+        evidence: vec!["Drive health and memory checks did not show a blocking fault.".into()],
+        verdict: VerdictKind::Software,
+        fix: hands(
+            &[
+                "Save your work in other apps and restart the PC to clear stuck background files.",
+                "Check if that app has an update waiting in the app store or inside its own menu.",
+                here(
+                    "In Windows Settings → Apps → Installed apps, click the three dots next to the app, choose Advanced options (if shown), and pick Repair.",
+                    "Quit the app completely (Command + Q) and open it again, or reinstall the latest version from its official site or App Store.",
+                    "Close the app completely and open it again, or update it from your software manager.",
+                ),
+            ],
+            Some(Place::Updates),
+        ),
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{Engine, Reply};
+    use crate::sim::{Fault, SimPc};
+    use crate::store::Store;
+    use std::sync::Arc;
+
+    #[test]
+    fn detects_new_playbook_areas() {
+        assert_eq!(area("My webcam is not working on Zoom"), Area::Camera);
+        assert_eq!(area("Windows update stuck at 0%"), Area::Updates);
+        assert_eq!(area("My browser app keeps crashing"), Area::AppCrash);
+        // Existing areas remain unchanged
+        assert_eq!(area("My PC keeps crashing with a blue screen"), Area::Crash);
+        assert_eq!(area("My internet is not working"), Area::Internet);
+    }
+
+    #[test]
+    fn camera_playbook_flags_device_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path()).unwrap());
+        let engine = Engine::new(
+            Arc::new(SimPc::new(Fault::CameraDeviceError)),
+            store,
+            |_| {},
+        );
+        let mut case = Case::new("My camera is not working");
+        let mut brain = Playbook::default();
+        engine.run(&mut case, &mut brain, &Stop::default());
+        assert!(
+            case.theories
+                .iter()
+                .any(|t| t.text.contains("Integrated Webcam")),
+            "expected camera device theory, got {:?}",
+            case.theories
+        );
+    }
+
+    #[test]
+    fn updates_playbook_flags_low_disk_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path()).unwrap());
+        let engine = Engine::new(Arc::new(SimPc::new(Fault::LowDisk)), store, |_| {});
+        let mut case = Case::new("Windows update fails every time");
+        let mut brain = Playbook::default();
+        engine.run(&mut case, &mut brain, &Stop::default());
+        assert!(
+            case.theories.iter().any(|t| t.text.contains("free space")),
+            "expected low-space update theory, got {:?}",
+            case.theories
+        );
+    }
+
+    #[test]
+    fn app_crash_playbook_prioritizes_failing_drive() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path()).unwrap());
+        let engine = Engine::new(Arc::new(SimPc::new(Fault::FailingDrive)), store, |_| {});
+        let mut case = Case::new("Word app keeps crashing");
+        let mut brain = Playbook::default();
+        engine.run(&mut case, &mut brain, &Stop::default());
+        assert!(
+            case.events.iter().any(|e| matches!(
+                e,
+                Event::Verdict {
+                    verdict: VerdictKind::Workshop,
+                    ..
+                }
+            )),
+            "expected Workshop verdict for failing drive, got {:?}",
+            case.events
+        );
+        // Saying "not working" after a workshop verdict safely leaves the case valid
+        engine.confirm(&mut case, &mut brain, Reply::NotFixed, &Stop::default());
+    }
 }

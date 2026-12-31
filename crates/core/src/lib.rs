@@ -8,6 +8,7 @@ pub mod action;
 pub mod ai;
 pub mod case;
 pub mod chatgpt;
+pub mod checkup;
 pub mod engine;
 pub mod gate;
 pub mod parts;

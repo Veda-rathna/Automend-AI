@@ -22,6 +22,8 @@ pub enum Fault {
     WornBattery,
     Crashes,
     PrintingStopped,
+    LowDisk,
+    CameraDeviceError,
 }
 
 pub struct SimPc {
@@ -210,9 +212,13 @@ impl Pc for SimPc {
                 json!({"installed": self.fault == Fault::RearSpeakers, "config": self.peek(&Setting::EqualizerConfig)})
             }
             Check::Performance => json!({
-                "cpu_percent": 12, "memory_percent": 61, "system_drive_free_percent": 40,
-                "uptime_days": 2, "power_plan": self.peek(&Setting::PowerPlan),
-                "top_memory": [{"name": "chrome.exe", "mb": 1900}], "top_cpu": [{"name": "chrome.exe", "percent": 6}],
+                "cpu_percent": 12,
+                "memory_percent": 61,
+                "system_drive_free_percent": if self.fault == Fault::LowDisk { 6 } else { 40 },
+                "uptime_days": 2,
+                "power_plan": self.peek(&Setting::PowerPlan),
+                "top_memory": [{"name": "chrome.exe", "mb": 1900}],
+                "top_cpu": [{"name": "chrome.exe", "percent": 6}],
             }),
             Check::StartupApps => {
                 json!({"apps": [{"name": "Spotify", "enabled": self.on(&Setting::StartupApp { name: "Spotify".into() })}]})
@@ -233,7 +239,14 @@ impl Pc for SimPc {
                 let n = if self.fault == Fault::Crashes { 4 } else { 0 };
                 json!({"days": 30, "hardware_faults": n, "crashes": n, "power_losses": 0})
             }
-            Check::ProblemDevices => json!({"devices": []}),
+            Check::ProblemDevices => {
+                let devices = if self.fault == Fault::CameraDeviceError {
+                    json!([{"name": "Integrated Webcam", "kind": "Camera", "code": 43}])
+                } else {
+                    json!([])
+                };
+                json!({"devices": devices})
+            }
             Check::Printers => json!({
                 "service_running": self.on(&Setting::ServiceRunning { service: Service::Printing }),
                 "printers": [{"name": "Practice Printer", "default": true, "offline": false, "waiting": 1}],
@@ -248,7 +261,17 @@ impl Pc for SimPc {
                 "drives": [{"name": "Practice hard disk", "kind": "HDD", "bus": "SATA", "gb": 1000, "system": true}],
                 "free_percent": 40, "memory_percent": 86, "battery_percent": 58,
             }),
-            Check::RecentUpdates => json!({"updates": []}),
+            Check::RecentUpdates => {
+                let updates = if matches!(self.fault, Fault::Crashes | Fault::LowDisk) {
+                    json!([
+                        {"date": "2026-12-28", "text": "2026-12 Cumulative Update for Windows 11"},
+                        {"date": "2026-12-21", "text": "Security Intelligence Update for Microsoft Defender"}
+                    ])
+                } else {
+                    json!([])
+                };
+                json!({"updates": updates})
+            }
             Check::SystemErrors => json!({"errors": [{"text": *self.log_text.lock().unwrap()}]}),
         })
     }

@@ -90,6 +90,7 @@ pub enum Place {
     Bluetooth,
     Printers,
     Battery,
+    Camera,
 }
 
 /// What the chat shows, in order.

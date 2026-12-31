@@ -3,11 +3,13 @@
 use crate::chatgpt::ChatGpt;
 use automend_core::ai::{AiBrain, Connection, Provider};
 use automend_core::case::{Case, Place};
+use automend_core::checkup::{self, ActivityReport, CheckupReport};
 use automend_core::engine::{Brain, Engine, Reply};
 use automend_core::gate::Change;
 use automend_core::pc::{Pc, Stop};
 use automend_core::platform;
 use automend_core::playbooks::{area, Area, Playbook};
+use automend_core::redact::Redactor;
 use automend_core::service;
 use automend_core::sim::{Fault, SimPc};
 use automend_core::store::Store;
@@ -250,6 +252,8 @@ pub(crate) struct App {
     real: Arc<Engine>,
     sessions: Mutex<HashMap<String, Session>>,
     brain_source: Arc<BrainSource>,
+    checkup_stop: Stop,
+    checkup_busy: AtomicBool,
 }
 
 const BUSY: &str = "I'm still working on the last step.";
@@ -495,24 +499,85 @@ impl App {
         });
         Ok(())
     }
+
+    fn case_summary_inner(&self, id: &str) -> Res<String> {
+        let case = if let Some(s) = lock(&self.sessions).get(id).cloned() {
+            lock(&s.work).case.clone()
+        } else {
+            self.real
+                .store
+                .case(id)
+                .map_err(|_| "This conversation could not be found.".to_string())?
+        };
+        Ok(checkup::case_summary_text(&case, &Redactor::for_this_pc()))
+    }
+}
+
+fn practice_fault(text: &str, scenario: Option<&str>) -> Fault {
+    match scenario
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "auto")
+    {
+        Some("internet") => Fault::DeadProxy,
+        Some("sound") => Fault::Muted,
+        Some("failing_drive") => Fault::FailingDrive,
+        Some("worn_battery") => Fault::WornBattery,
+        Some("low_disk") => Fault::LowDisk,
+        Some("printer") => Fault::PrintingStopped,
+        Some("camera") => Fault::CameraDeviceError,
+        Some("crashes") => Fault::Crashes,
+        Some("healthy") => Fault::None,
+        _ => match area(text) {
+            Area::Internet => Fault::DeadProxy,
+            Area::Slow | Area::Storage | Area::AppCrash => Fault::FailingDrive,
+            Area::Battery => Fault::WornBattery,
+            Area::Crash => Fault::Crashes,
+            Area::Printer => Fault::PrintingStopped,
+            Area::Camera => Fault::CameraDeviceError,
+            Area::Updates => Fault::LowDisk,
+            _ => Fault::Muted,
+        },
+    }
+}
+
+fn checkup_pc(practice: bool, scenario: Option<&str>) -> Arc<dyn Pc> {
+    if practice {
+        let fault = match scenario
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "auto")
+        {
+            Some(s) => practice_fault("", Some(s)),
+            None => Fault::WornBattery,
+        };
+        Arc::new(SimPc::new(fault))
+    } else {
+        automend_core::platform::this_pc()
+    }
+}
+
+fn activity_pc(practice: bool) -> Arc<dyn Pc> {
+    if practice {
+        Arc::new(SimPc::new(Fault::Crashes))
+    } else {
+        automend_core::platform::this_pc()
+    }
 }
 
 #[tauri::command]
-fn start_case(app: AppHandle, state: State<App>, text: String, practice: bool) -> Res<Case> {
+fn start_case(
+    app: AppHandle,
+    state: State<App>,
+    text: String,
+    practice: bool,
+    scenario: Option<String>,
+) -> Res<Case> {
     let text = text.trim();
     if text.is_empty() {
         return Err("Please describe the problem.".into());
     }
     let case = Case::new(text);
     let (engine, brain, brain_gen): (_, Box<dyn Brain>, u64) = if practice {
-        let fault = match area(text) {
-            Area::Internet => Fault::DeadProxy,
-            Area::Slow | Area::Storage => Fault::FailingDrive,
-            Area::Battery => Fault::WornBattery,
-            Area::Crash => Fault::Crashes,
-            Area::Printer => Fault::PrintingStopped,
-            _ => Fault::Muted,
-        };
+        let fault = practice_fault(text, scenario.as_deref());
         let dir = state.root.join("practice").join(&case.id);
         let e = engine(&app, Arc::new(SimPc::new(fault)), dir).map_err(|e| e.to_string())?;
         // Practice never spends the user's AI credit.
@@ -696,6 +761,49 @@ fn open_map(words: String, city: String) -> Res<()> {
     platform::browse(&service::map_link(&words, &city)).map_err(|e| e.to_string())
 }
 
+#[tauri::command(async)]
+fn run_checkup(
+    app: AppHandle,
+    state: State<App>,
+    practice: bool,
+    scenario: Option<String>,
+) -> Res<CheckupReport> {
+    if state.checkup_busy.swap(true, Ordering::SeqCst) {
+        return Err("A check-up is already running.".into());
+    }
+    let _free = Free(&state.checkup_busy);
+    state.checkup_stop.clear();
+    let pc = checkup_pc(practice, scenario.as_deref());
+    Ok(checkup::run_checkup(
+        &*pc,
+        &state.checkup_stop,
+        |progress| {
+            let _ = app.emit("checkup-progress", progress);
+        },
+    ))
+}
+
+#[tauri::command]
+fn stop_checkup(state: State<App>) {
+    state.checkup_stop.set();
+}
+
+#[tauri::command(async)]
+fn recent_activity(state: State<App>, practice: bool) -> ActivityReport {
+    let pc = activity_pc(practice);
+    let changes = if practice {
+        Vec::new()
+    } else {
+        state.real.store.changes()
+    };
+    checkup::recent_activity(&*pc, &changes, &Stop::default())
+}
+
+#[tauri::command(async)]
+fn case_summary(state: State<App>, id: String) -> Res<String> {
+    state.case_summary_inner(&id)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -718,6 +826,8 @@ pub fn run() {
                 real,
                 sessions: Mutex::default(),
                 brain_source,
+                checkup_stop: Stop::default(),
+                checkup_busy: AtomicBool::new(false),
             });
             Ok(())
         })
@@ -741,6 +851,10 @@ pub fn run() {
             open_place,
             open_page,
             open_map,
+            run_checkup,
+            stop_checkup,
+            recent_activity,
+            case_summary,
             crate::chatgpt::chatgpt_status,
             crate::chatgpt::chatgpt_sign_in,
             crate::chatgpt::chatgpt_cancel,
@@ -814,6 +928,8 @@ mod tests {
             real,
             sessions: Mutex::default(),
             brain_source,
+            checkup_stop: Stop::default(),
+            checkup_busy: AtomicBool::new(false),
         }
     }
 
@@ -1025,6 +1141,8 @@ mod tests {
             real: real.clone(),
             sessions: Mutex::default(),
             brain_source: brain_source.clone(),
+            checkup_stop: Stop::default(),
+            checkup_busy: AtomicBool::new(false),
         };
 
         let first = app
@@ -1126,6 +1244,8 @@ mod tests {
             real: real.clone(),
             sessions: Mutex::default(),
             brain_source: brain_source.clone(),
+            checkup_stop: Stop::default(),
+            checkup_busy: AtomicBool::new(false),
         };
 
         let one = app
@@ -1227,5 +1347,53 @@ mod tests {
                 serde_json::json!(false)
             );
         }
+    }
+
+    #[test]
+    fn practice_scenarios_map_cleanly() {
+        assert_eq!(
+            practice_fault("anything", Some("camera")),
+            Fault::CameraDeviceError
+        );
+        assert_eq!(practice_fault("anything", Some("low_disk")), Fault::LowDisk);
+        assert_eq!(practice_fault("anything", Some("healthy")), Fault::None);
+        assert_eq!(
+            practice_fault("My webcam is blank", Some("auto")),
+            Fault::CameraDeviceError
+        );
+        assert_eq!(practice_fault("Windows update fails", None), Fault::LowDisk);
+    }
+
+    #[test]
+    fn checkup_and_activity_run_safely_on_practice_pc() {
+        let pc = checkup_pc(true, None);
+        let mut seen = 0usize;
+        let report = checkup::run_checkup(&*pc, &Stop::default(), |_| seen += 1);
+        assert!(!report.stopped);
+        assert!(seen >= 8);
+        assert!(report.items.iter().any(|i| i.id == "battery"));
+
+        let act_pc = activity_pc(true);
+        let act = checkup::recent_activity(&*act_pc, &[], &Stop::default());
+        assert!(!act.updates.is_empty());
+        assert!(!act.errors.is_empty());
+    }
+
+    #[test]
+    fn case_summary_redacts_personal_details_and_reads_stored_cases() {
+        let dir = tempfile::tempdir().unwrap();
+        let ks = MemKeyStore::new(false);
+        let app = test_app(dir.path(), ks);
+
+        let case = Case::new("My email doctor.mehta@clinic.example does not load");
+        let id = case.id.clone();
+        app.real.store.save_case(&case).unwrap();
+
+        let summary = app.case_summary_inner(&id).unwrap();
+        assert!(summary.contains("AutoMend case summary:"));
+        assert!(!summary.contains("doctor.mehta@clinic.example"));
+        assert!(summary.contains("[email]"));
+
+        assert!(app.case_summary_inner("missing-id").is_err());
     }
 }

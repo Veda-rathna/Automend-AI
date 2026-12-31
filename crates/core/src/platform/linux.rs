@@ -582,6 +582,7 @@ pub fn settings_page(p: Place) -> (&'static str, &'static str) {
             Place::Battery => "power",
             Place::Updates | Place::Storage => "info-overview",
             Place::StartupApps => "applications",
+            Place::Camera => "privacy",
         },
     )
 }

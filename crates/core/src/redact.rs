@@ -42,11 +42,10 @@ impl Redactor {
     }
 
     pub fn clean(&self, text: &str) -> String {
-        let mut s = text.to_string();
-        for (w, tag) in &self.words {
-            s = replace_ignore_case(&s, w, tag);
-        }
-        s.split_inclusive(|c: char| !(c.is_alphanumeric() || "@.:-_+".contains(c)))
+        // Redact whole email and hardware-address tokens before word replacement
+        // so a username inside "alice@example.com" becomes "[email]", not "[user]@example.com".
+        let mut s: String = text
+            .split_inclusive(|c: char| !(c.is_alphanumeric() || "@.:-_+".contains(c)))
             .map(|tok| {
                 let cut = tok
                     .char_indices()
@@ -59,7 +58,11 @@ impl Redactor {
                     None => tok.to_string(),
                 }
             })
-            .collect()
+            .collect();
+        for (w, tag) in &self.words {
+            s = replace_ignore_case(&s, w, tag);
+        }
+        s
     }
 }
 
@@ -110,6 +113,14 @@ mod tests {
         assert!(t.contains("[home folder]") && t.contains("[hardware address]"));
         assert!(!t.contains("mail.com"), "{t}");
         assert!(t.contains("1.1.1.1"));
+    }
+
+    #[test]
+    fn hides_full_email_even_when_username_matches_local_part() {
+        let r = Redactor::new(vec![("Alice".into(), "[user]")]);
+        let t = r.clean("Email alice@example.com or Alice.Smith@clinic.co.in about Alice's PC.");
+        assert_eq!(t, "Email [email] or [email] about [user]'s PC.");
+        assert!(!t.contains("example.com") && !t.contains("clinic.co.in"));
     }
 
     #[test]

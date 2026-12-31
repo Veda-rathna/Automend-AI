@@ -3,11 +3,14 @@ import {
   ArrowRight,
   ArrowUp,
   BatteryLow,
+  Camera,
   Check,
   CheckCircle2,
   ChevronUp,
   CircleMinus,
+  Copy,
   Cpu,
+  Download,
   FlaskConical,
   Gauge,
   MapPin,
@@ -15,13 +18,24 @@ import {
   Settings as Gear,
   ShieldAlert,
   Square,
+  Stethoscope,
   Undo2,
   VolumeX,
   WifiOff,
   X,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, type Case, type CaseEvent, type Info, type SavedConnection, type ServiceCard, type Theory, type Verdict } from "./api";
+import {
+  api,
+  type Case,
+  type CaseEvent,
+  type Info,
+  type PracticeScenario,
+  type SavedConnection,
+  type ServiceCard,
+  type Theory,
+  type Verdict,
+} from "./api";
 import { connectionName, isConnectionReady, isLocalProvider } from "./Settings";
 import { Fold, rupees, Sources, type Guard } from "./Shared";
 import { Text } from "./Text";
@@ -43,26 +57,53 @@ const EXAMPLES = [
   { text: "There is no sound", hint: "Check mute, volume, and output", icon: VolumeX },
   { text: "My PC is very slow", hint: "Check memory, apps, and drive health", icon: Gauge },
   { text: "My battery drains fast", hint: "Measure battery wear and power plan", icon: BatteryLow },
-  { text: "My printer does not print", hint: "Check the printing service and queue", icon: Printer },
+  { text: "My camera is not working", hint: "Check webcam device and privacy settings", icon: Camera },
+  { text: "Updates keep failing", hint: "Check free space and recent update errors", icon: Download },
 ];
+
+const PRACTICE_SCENARIOS: { id: PracticeScenario; label: string }[] = [
+  { id: "auto", label: "Match problem" },
+  { id: "internet", label: "No internet" },
+  { id: "sound", label: "No sound" },
+  { id: "failing_drive", label: "Failing drive" },
+  { id: "worn_battery", label: "Worn battery" },
+  { id: "low_disk", label: "Low disk" },
+  { id: "printer", label: "Printer" },
+  { id: "camera", label: "Camera" },
+];
+
+const PLACE_LABELS: Record<string, string> = {
+  sound: "Open sound settings",
+  network: "Open network settings",
+  printers: "Open printer settings",
+  bluetooth: "Open Bluetooth settings",
+  display: "Open display settings",
+  battery: "Open battery settings",
+  storage: "Open storage settings",
+  startup: "Open startup apps",
+  updates: "Open update settings",
+  camera: "Open camera settings",
+};
 
 interface Props {
   c: Case | null;
   practice: boolean;
   info: Info | null;
   refreshInfo: () => Promise<void>;
-  start: (text: string, practice: boolean) => Promise<boolean>;
+  start: (text: string, practice: boolean, scenario?: PracticeScenario) => Promise<boolean>;
   guard: Guard;
   settings: () => void;
+  openCheckup: () => void;
 }
 
 function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-export function Chat({ c, practice, info, refreshInfo, start, guard, settings }: Props) {
+export function Chat({ c, practice, info, refreshInfo, start, guard, settings, openCheckup }: Props) {
   const [text, setText] = useState("");
   const [practise, setPractise] = useState(false);
+  const [scenario, setScenario] = useState<PracticeScenario>("auto");
   const [pendingStart, setPendingStart] = useState<{ text: string; practice: boolean } | null>(null);
   const [stopping, setStopping] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -70,6 +111,7 @@ export function Chat({ c, practice, info, refreshInfo, start, guard, settings }:
   const [switchError, setSwitchError] = useState("");
   const [onlineNotice, setOnlineNotice] = useState<string | null>(null);
   const [hasNewMessage, setHasNewMessage] = useState(false);
+  const [copiedSummary, setCopiedSummary] = useState(false);
 
   const noticedRef = useRef<Set<string>>(new Set());
   const box = useRef<HTMLTextAreaElement>(null);
@@ -209,12 +251,24 @@ export function Chat({ c, practice, info, refreshInfo, start, guard, settings }:
       flipPendingRef.current = true;
     }
     const usePractice = practise;
+    const pickedScenario = usePractice ? scenario : undefined;
     setPendingStart({ text: t, practice: usePractice });
-    const ok = await start(t, usePractice);
+    const ok = await start(t, usePractice, pickedScenario);
     if (!ok) {
       setPendingStart(null);
       setText(t);
       window.setTimeout(() => box.current?.focus(), 0);
+    }
+  }
+
+  async function copyCaseSummary(caseId: string) {
+    try {
+      const summary = await api.caseSummary(caseId);
+      await navigator.clipboard.writeText(summary);
+      setCopiedSummary(true);
+      window.setTimeout(() => setCopiedSummary(false), 2000);
+    } catch (e) {
+      void guard(Promise.reject(e));
     }
   }
 
@@ -434,9 +488,25 @@ export function Chat({ c, practice, info, refreshInfo, start, guard, settings }:
         </div>
         {compose}
         {practise && (
-          <div className="practice-banner enter" role="status">
-            <FlaskConical className="in" aria-hidden />
-            <span>Practice mode uses a safe pretend PC. Nothing on your real computer is touched.</span>
+          <div className="practice-panel enter">
+            <div className="practice-banner" role="status">
+              <FlaskConical className="in" aria-hidden />
+              <span>Practice mode uses a safe pretend PC. Nothing on your real computer is touched.</span>
+            </div>
+            <div className="scenario-pills" role="group" aria-label="Practice PC fault">
+              <small>Pretend fault:</small>
+              {PRACTICE_SCENARIOS.map((sc) => (
+                <button
+                  key={sc.id}
+                  type="button"
+                  className="pill"
+                  aria-pressed={scenario === sc.id}
+                  onClick={() => setScenario(sc.id)}
+                >
+                  {sc.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
         <div className="problem-grid" role="group" aria-label="Common problems">
@@ -453,6 +523,11 @@ export function Chat({ c, practice, info, refreshInfo, start, guard, settings }:
             );
           })}
         </div>
+        <button type="button" className="link welcome-checkup" onClick={openCheckup}>
+          <Stethoscope className="in" aria-hidden />
+          Not sure what&apos;s wrong? Run a read-only PC check-up
+          <ArrowRight className="in after" aria-hidden />
+        </button>
       </section>
     );
   }
@@ -490,6 +565,28 @@ export function Chat({ c, practice, info, refreshInfo, start, guard, settings }:
       <header>
         <h1>{c.title}</h1>
         {practice && <span className="chip still"><FlaskConical />Practice PC</span>}
+        {c.events.length > 0 && (
+          <div className="chat-actions no-print">
+            <button
+              type="button"
+              className="mini"
+              title="Copy a redacted summary without personal details"
+              onClick={() => void copyCaseSummary(c.id)}
+            >
+              {copiedSummary ? <Check className="in ok-icon" aria-hidden /> : <Copy className="in" aria-hidden />}
+              {copiedSummary ? "Copied" : "Copy summary"}
+            </button>
+            <button
+              type="button"
+              className="icon"
+              aria-label="Print conversation"
+              title="Print conversation"
+              onClick={() => void guard(api.printPage())}
+            >
+              <Printer />
+            </button>
+          </div>
+        )}
       </header>
       <div className="log" ref={log} onScroll={onLogScroll}>
         <div className="column" aria-live="polite">
@@ -502,6 +599,7 @@ export function Chat({ c, practice, info, refreshInfo, start, guard, settings }:
             return (
               <Item
                 key={g.i}
+                eventIndex={g.i}
                 e={g.e}
                 c={c}
                 guard={guard}
@@ -577,7 +675,71 @@ function Checks({ list, live, stopping }: { list: Checked[]; live: boolean; stop
   );
 }
 
-function Item({ e, c, guard, asking, isNew }: { e: CaseEvent; c: Case; guard: Guard; asking: boolean; isNew: boolean }) {
+function AppliedBlock({
+  e,
+  eventIndex,
+  c,
+  guard,
+  asking,
+  enter,
+  enterFade,
+}: {
+  e: Extract<CaseEvent, { kind: "applied" }>;
+  eventIndex: number;
+  c: Case;
+  guard: Guard;
+  asking: boolean;
+  enter: string;
+  enterFade: string;
+}) {
+  const [undoing, setUndoing] = useState(false);
+  const alreadyUndone = c.events
+    .slice(eventIndex + 1)
+    .some((ev) => ev.kind === "undone" && ev.title === e.title);
+
+  async function undoThis() {
+    setUndoing(true);
+    await guard(api.undo(c.id, e.change_id));
+    setUndoing(false);
+  }
+
+  return (
+    <div className={`applied-block${enter}`}>
+      <div className="applied-head">
+        <p className="did"><Check />{e.title}</p>
+        {!alreadyUndone && (
+          <button
+            type="button"
+            className="mini no-print"
+            disabled={undoing}
+            onClick={() => void undoThis()}
+          >
+            <Undo2 className="in" aria-hidden />
+            {undoing ? "Putting back..." : "Undo"}
+          </button>
+        )}
+      </div>
+      <BeforeAfter before={e.measured?.before.length ? e.measured.before : [e.before]} after={e.measured?.after.length ? e.measured.after : [e.after]} />
+      {asking && <Confirm c={c} guard={guard} change enterClass={enterFade} />}
+    </div>
+  );
+}
+
+function Item({
+  eventIndex,
+  e,
+  c,
+  guard,
+  asking,
+  isNew,
+}: {
+  eventIndex: number;
+  e: CaseEvent;
+  c: Case;
+  guard: Guard;
+  asking: boolean;
+  isNew: boolean;
+}) {
   const verdict = c.events.findLast((x) => x.kind === "verdict");
   const repair = verdict?.verdict === "workshop" || verdict?.verdict === "danger";
   const enter = isNew ? " enter" : "";
@@ -611,11 +773,15 @@ function Item({ e, c, guard, asking, isNew }: { e: CaseEvent; c: Case; guard: Gu
       return <Proposal e={e} c={c} guard={guard} enterClass={enterFade} />;
     case "applied":
       return (
-        <div className={`applied-block${enter}`}>
-          <p className="did"><Check />{e.title}</p>
-          <BeforeAfter before={e.measured?.before.length ? e.measured.before : [e.before]} after={e.measured?.after.length ? e.measured.after : [e.after]} />
-          {asking && <Confirm c={c} guard={guard} change enterClass={enterFade} />}
-        </div>
+        <AppliedBlock
+          e={e}
+          eventIndex={eventIndex}
+          c={c}
+          guard={guard}
+          asking={asking}
+          enter={enter}
+          enterFade={enterFade}
+        />
       );
     case "guide":
       return (
@@ -624,7 +790,11 @@ function Item({ e, c, guard, asking, isNew }: { e: CaseEvent; c: Case; guard: Gu
             <p>{e.text}</p>
             <ol>{e.steps.map((s) => <li key={s}>{s}</li>)}</ol>
           </div>
-          {e.open && <button className="fit" onClick={() => guard(api.openPlace(e.open!))}>Open the settings</button>}
+          {e.open && (
+            <button className="fit" onClick={() => guard(api.openPlace(e.open!))}>
+              {PLACE_LABELS[e.open] ?? "Open the settings"}
+            </button>
+          )}
           {asking && <Confirm c={c} guard={guard} repair={repair} enterClass={enterFade} />}
         </div>
       );
