@@ -2,7 +2,7 @@
 
 <img src="docs/images/hero.webp" width="100%" alt="AutoMend. Tell it what's wrong. It finds out why. Computer repair in plain words, and nothing changes without your yes.">
 
-<br><br>
+<br>
 
 <a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.1.0/AutoMend-Windows-setup.exe"><img src="docs/images/download-windows.png" width="225" alt="Download for Windows 10 and 11"></a>&nbsp;
 <a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.1.0/AutoMend-Mac-Apple-silicon.dmg"><img src="docs/images/download-mac.png" width="225" alt="Download for Mac with an M1 chip or newer"></a>&nbsp;
@@ -18,7 +18,7 @@
 AutoMend is a free desktop app for people who don't want to learn about computers. You say "my internet is not working" in your own words. It measures, explains the cause in plain language, and asks before it changes anything. If the fix doesn't help, it puts the setting back and looks for another cause.
 
 > [!NOTE]
-> This is an early version, not yet tried on many real laptops. The installers are not signed, so Windows and macOS show a warning about an unknown developer. Try the **Practice PC** first: it is a pretend computer, and yours is not touched.
+> This is an early version. It passes its automatic tests on all three systems, but it has not been tried on real laptops yet. The installers are not signed, so Windows and macOS show a warning about an unknown developer. Try the **Practice PC** first: it is a pretend computer, and yours is not touched.
 
 ## How it works
 
