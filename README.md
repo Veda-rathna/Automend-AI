@@ -4,11 +4,11 @@
 
 <br>
 
-<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.1.0/AutoMend-Windows-setup.exe"><img src="docs/images/download-windows.png" width="225" alt="Download for Windows 10 and 11"></a>&nbsp;
-<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.1.0/AutoMend-Mac-Apple-silicon.dmg"><img src="docs/images/download-mac.png" width="225" alt="Download for Mac with an M1 chip or newer"></a>&nbsp;
-<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.1.0/AutoMend-Linux.deb"><img src="docs/images/download-linux.png" width="225" alt="Download for Ubuntu, Debian and Mint"></a>
+<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.1.1/AutoMend-Windows-setup.exe"><img src="docs/images/download-windows.png" width="225" alt="Download for Windows 10 and 11"></a>&nbsp;
+<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.1.1/AutoMend-Mac-Apple-silicon.dmg"><img src="docs/images/download-mac.png" width="225" alt="Download for Mac with an M1 chip or newer"></a>&nbsp;
+<a href="https://github.com/Veda-rathna/Automend-AI/releases/download/v0.1.1/AutoMend-Linux.deb"><img src="docs/images/download-linux.png" width="225" alt="Download for Ubuntu, Debian and Mint"></a>
 
-[Other Linux and checksums](https://github.com/Veda-rathna/Automend-AI/releases/tag/v0.1.0) · [How it works](#how-it-works) · [Safety](#how-it-keeps-you-safe) · [AI is optional](#ai-is-optional) · [Contribute](#contribute)
+[Other Linux and checksums](https://github.com/Veda-rathna/Automend-AI/releases/tag/v0.1.1) · [How it works](#how-it-works) · [Safety](#how-it-keeps-you-safe) · [AI is optional](#ai-is-optional) · [Contribute](#contribute)
 
 [![CI](https://github.com/Veda-rathna/Automend-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/Veda-rathna/Automend-AI/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2f8f63.svg)](LICENSE)
